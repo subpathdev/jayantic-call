@@ -1,0 +1,7 @@
+.git
+bin
+charts
+grafana
+docs
+*.key
+*.wav

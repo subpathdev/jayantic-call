@@ -1,0 +1,36 @@
+# Used by CI to render the chart with everything turned on.
+config:
+  backendURL: https://backend.example
+  allowSubjects: "jan"
+  maxDuration: 30m
+backendKey:
+  existingSecret: call-backend-key
+devKey:
+  existingSecret: call-dev-key
+env:
+  CALL_MAX_CALLS: "4"
+networkPolicy:
+  enabled: true
+  from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  backend:
+    to:
+      - ipBlock:
+          cidr: 192.0.2.10/32
+    ports:
+      - port: 443
+        protocol: TCP
+  idp:
+    to:
+      - ipBlock:
+          cidr: 192.0.2.20/32
+podMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

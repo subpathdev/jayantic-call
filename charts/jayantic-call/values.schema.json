@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "config": {
+      "type": "object",
+      "properties": {
+        "backendURL": {"type": "string", "pattern": "^(https?://.+)?$"},
+        "sttURL": {"type": "string", "pattern": "^(https?://.+)?$"},
+        "ttsURL": {"type": "string", "pattern": "^(https?://.+)?$"},
+        "llmURL": {"type": "string", "pattern": "^(https?://.+)?$"},
+        "authIssuer": {"type": "string", "pattern": "^(https://.+)?$"},
+        "authJWKSURL": {"type": "string", "pattern": "^(https?://.+)?$"},
+        "warmup": {"type": "string", "enum": ["", "on", "off"]},
+        "logLevel": {"type": "string", "enum": ["debug", "info", "warn", "error"]}
+      }
+    },
+    "service": {"type": "object", "properties": {"port": {"type": "integer", "minimum": 1, "maximum": 65535}}},
+    "adminPort": {"type": "integer", "minimum": 1, "maximum": 65535}
+  }
+}

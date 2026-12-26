@@ -1,0 +1,110 @@
+{{- $c := .Values.config }}
+{{- if not (or $c.backendURL (and $c.sttURL $c.ttsURL $c.llmURL)) }}
+{{- fail "config.backendURL (or sttURL, ttsURL and llmURL) is required" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "jayantic-call.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # A second pod next to the old one would split a resuming call from its pod.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "jayantic-call.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "jayantic-call.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # the mounted key files are group-readable
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: jayantic-call
+          image: {{ include "jayantic-call.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: CALL_ADDR
+              value: ":{{ .Values.service.port }}"
+            - name: CALL_ADMIN_ADDR
+              value: ":{{ .Values.adminPort }}"
+            - name: CALL_LOG_LEVEL
+              value: {{ $c.logLevel | quote }}
+            - name: CALL_SHUTDOWN_GRACE
+              value: {{ $c.shutdownGrace | quote }}
+            {{- range $name, $value := dict "CALL_BACKEND_URL" $c.backendURL "CALL_STT_URL" $c.sttURL "CALL_TTS_URL" $c.ttsURL "CALL_LLM_URL" $c.llmURL "CALL_STT_MODEL" $c.sttModel "CALL_CHAT_MODEL" $c.chatModel "CALL_AUTH_ISSUER" $c.authIssuer "CALL_AUTH_AUDIENCE" $c.authAudience "CALL_AUTH_JWKS_URL" $c.authJWKSURL "CALL_ALLOW_SUBJECTS" $c.allowSubjects "CALL_MAX_DURATION" $c.maxDuration "CALL_RESUME_WINDOW" $c.resumeWindow "CALL_WARMUP" $c.warmup }}
+            {{- if $value }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.backendKey.existingSecret }}
+            - name: CALL_BACKEND_KEY_FILE
+              value: /secrets/backend/{{ .Values.backendKey.key }}
+            {{- end }}
+            {{- if .Values.devKey.existingSecret }}
+            - name: CALL_DEV_KEY_FILE
+              value: /secrets/dev/{{ .Values.devKey.key }}
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          ports:
+            - name: call
+              containerPort: {{ .Values.service.port }}
+            - name: admin
+              containerPort: {{ .Values.adminPort }}
+          # /healthz and /readyz never call a backend, so the probes don't wake the GPU host.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            {{- if .Values.backendKey.existingSecret }}
+            - name: backend-key
+              mountPath: /secrets/backend
+              readOnly: true
+            {{- end }}
+            {{- if .Values.devKey.existingSecret }}
+            - name: dev-key
+              mountPath: /secrets/dev
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        {{- if .Values.backendKey.existingSecret }}
+        - name: backend-key
+          secret:
+            secretName: {{ .Values.backendKey.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.devKey.existingSecret }}
+        - name: dev-key
+          secret:
+            secretName: {{ .Values.devKey.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
