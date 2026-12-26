@@ -564,6 +564,13 @@ func (s *session) enqueue(t *turn, queue chan<- *item, idx int, text string) {
 	s.markNow(t.id, MarkSentence, "")
 	s.d.Output.ReplyText(t.id, idx, text)
 	it := &item{idx: idx, text: text, ready: make(chan struct{})}
+	// Queue first, synthesise after: while the queue is full the sentence waits here, so at most
+	// the lookahead (plus the one being sent) is ever synthesised and a barge-in wastes little.
+	select {
+	case queue <- it:
+	case <-t.ctx.Done():
+		return
+	}
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
@@ -573,10 +580,6 @@ func (s *session) enqueue(t *turn, queue chan<- *item, idx int, text string) {
 			t.firstSynth.Do(func() { s.markNow(t.id, MarkFirstSynth, "") })
 		}
 	}()
-	select {
-	case queue <- it:
-	case <-t.ctx.Done():
-	}
 }
 
 // send hands the queued sentences to the output in order.

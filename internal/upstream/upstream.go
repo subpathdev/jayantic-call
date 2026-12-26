@@ -99,7 +99,7 @@ func (g *up) Do(req *http.Request) (*http.Response, error) {
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return nil, fmt.Errorf("%s %s: %s: %s", req.Method, req.URL.Path, resp.Status, strings.TrimSpace(string(b)))
+		return nil, &StatusError{Code: resp.StatusCode, text: fmt.Sprintf("%s %s: %s: %s", req.Method, req.URL.Path, resp.Status, strings.TrimSpace(string(b)))}
 	}
 	return resp, nil
 }
@@ -110,4 +110,26 @@ func redact(err error, key Key) error {
 		return errors.New("request failed (details hidden: they contained the API key)")
 	}
 	return err
+}
+
+// StatusError is a non-2xx answer of a backend.
+type StatusError struct {
+	Code int
+	text string
+}
+
+func (e *StatusError) Error() string { return e.text }
+
+// Retryable reports whether repeating an idempotent request may help: the gateway or a backend
+// failed (502, 503, 504) or the connection broke (a pooled connection that the other side had
+// already closed). A cancelled or timed-out request is not retryable.
+func Retryable(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var se *StatusError
+	if errors.As(err, &se) {
+		return se.Code == http.StatusBadGateway || se.Code == http.StatusServiceUnavailable || se.Code == http.StatusGatewayTimeout
+	}
+	return true // a transport error: the request never completed
 }

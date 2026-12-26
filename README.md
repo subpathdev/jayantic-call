@@ -79,6 +79,7 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 | `internal/devauth` | Adapter: development `TokenValidator` (one API key), off by default. |
 | `internal/access` | Adapter: `Access` allow-list. |
 | `internal/warmup` | Adapter: `Warmer` (one tiny request to each backend at call start). |
+| `internal/speaches`, `internal/upstream` | Adapters: STT/TTS over HTTP. A transient upstream failure (502/503/504 or a transport error, never a cancel) is retried once after 100 ms; synthesis runs at most a few sentences ahead of playback. |
 | `internal/obslog` | Adapter: `Observer` as slog lines (call ID, subject, latencies; no content). |
 | `internal/upstream` | Backend HTTP client with the optional API key (`Key`, redacted). |
 | `internal/clock`, `internal/wav` | System clock; WAV helpers. |

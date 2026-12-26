@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/subpathdev/jayantic-call/internal/call"
 	"github.com/subpathdev/jayantic-call/internal/upstream"
@@ -47,12 +49,14 @@ func (t *transcriber) Transcribe(ctx context.Context, utterance call.PCM, lang c
 	if err := mw.Close(); err != nil {
 		return "", err
 	}
-	req, err := t.gw.NewRequest(ctx, "POST", "/v1/audio/transcriptions", &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	resp, err := t.gw.Do(req)
+	resp, err := retryOnce(ctx, func() (*http.Response, error) {
+		req, err := t.gw.NewRequest(ctx, "POST", "/v1/audio/transcriptions", bytes.NewReader(body.Bytes()))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		return t.gw.Do(req)
+	})
 	if err != nil {
 		return "", fmt.Errorf("transcribe: %w", err)
 	}
@@ -64,6 +68,22 @@ func (t *transcriber) Transcribe(ctx context.Context, utterance call.PCM, lang c
 		return "", fmt.Errorf("transcribe: unreadable answer: %w", err)
 	}
 	return strings.TrimSpace(out.Text), nil
+}
+
+// retryOnce repeats an idempotent request once after a transient failure (a broken pooled
+// connection, or a 502/503/504 from the gateway): the first request after a cancelled one was seen
+// to fail with "EOF" in voice-router's upstream connection.
+func retryOnce(ctx context.Context, do func() (*http.Response, error)) (*http.Response, error) {
+	resp, err := do()
+	if err == nil || !upstream.Retryable(err) {
+		return resp, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, err
+	case <-time.After(100 * time.Millisecond):
+	}
+	return do()
 }
 
 // NewSynthesizer asks voice-router (without a voice it picks one per sentence) for raw PCM at the given rate (its SAMPLE_RATE, 22050 by
@@ -89,12 +109,14 @@ func (s *synthesizer) Synthesize(ctx context.Context, text string, _ call.Langua
 	if err != nil {
 		return call.PCM{}, err
 	}
-	req, err := s.gw.NewRequest(ctx, "POST", "/v1/audio/speech", bytes.NewReader(payload))
-	if err != nil {
-		return call.PCM{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.gw.Do(req)
+	resp, err := retryOnce(ctx, func() (*http.Response, error) {
+		req, err := s.gw.NewRequest(ctx, "POST", "/v1/audio/speech", bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		return s.gw.Do(req)
+	})
 	if err != nil {
 		return call.PCM{}, fmt.Errorf("synthesize: %w", err)
 	}

@@ -79,3 +79,29 @@ func TestAuthorizationHeaderAndErrors(t *testing.T) {
 		t.Errorf("want a 418 error, got %v", err)
 	}
 }
+
+func TestRetryable(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"cancelled", context.Canceled, false},
+		{"deadline", fmt.Errorf("x: %w", context.DeadlineExceeded), false},
+		{"502", &StatusError{Code: 502}, true},
+		{"503", &StatusError{Code: 503}, true},
+		{"504", &StatusError{Code: 504}, true},
+		{"400", &StatusError{Code: 400}, false},
+		{"401", &StatusError{Code: 401}, false},
+		{"500", &StatusError{Code: 500}, false},
+		{"transport", io.ErrUnexpectedEOF, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Retryable(tt.err); got != tt.want {
+				t.Errorf("Retryable(%v) = %v", tt.err, got)
+			}
+		})
+	}
+}

@@ -423,3 +423,17 @@ func TestIdleSince(t *testing.T) {
 		t.Error("a hearing session is not quiet")
 	}
 }
+
+func TestSynthesisIsBoundedByTheLookahead(t *testing.T) {
+	r := newRig(t)
+	r.llm.Answer = strings.Repeat("Das ist ein ganzer Satz mit Worten. ", 12)
+	r.out.ClipHold = 400 * time.Millisecond // the output is the slow stage
+	r.say()
+	r.waitFor(t, "first clip", func() bool { return r.out.Has("clip t1/0") })
+	time.Sleep(150 * time.Millisecond)
+	// one being sent, two queued, one waiting for a slot: never the whole answer
+	if n := r.tts.Calls.Load(); n > 4 {
+		t.Errorf("%d sentences synthesised while the first is still being sent, want at most 4", n)
+	}
+	r.sess.SpeechStarted() // cancel the rest
+}

@@ -43,7 +43,9 @@ func TestServeHealthAuthAndShutdown(t *testing.T) {
 	go func() { done <- a.serveOn(ctx, ln) }()
 	base := "http://" + ln.Addr().String()
 
-	resp, err := http.Get(base + "/healthz")
+	// No keep-alive: an unused pooled connection would count as active until the grace period ends.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Get(base + "/healthz")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz: %v %v", resp, err)
 	}
@@ -51,7 +53,7 @@ func TestServeHealthAuthAndShutdown(t *testing.T) {
 
 	req, _ := http.NewRequest(http.MethodGet, base+"/v1/call", nil)
 	req.Header.Set("Sec-WebSocket-Protocol", "jayantic.call.v1")
-	resp, err = http.DefaultClient.Do(req)
+	resp, err = client.Do(req)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("no token: %v %v", resp, err)
 	}
