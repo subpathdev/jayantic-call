@@ -86,6 +86,15 @@ func (o *output) send(v any) {
 	o.enqueue(m)
 }
 
+// sendFirst queues a message ahead of everything the domain said before release (the ready message).
+func (o *output) sendFirst(v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	o.enqueue(outMsg{typ: websocket.MessageText, data: data})
+}
+
 func (o *output) enqueue(m outMsg) {
 	select {
 	case o.msgs <- m:

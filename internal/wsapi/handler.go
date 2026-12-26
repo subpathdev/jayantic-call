@@ -167,11 +167,9 @@ func (c *connection) run(parent context.Context) {
 	hello, err := c.readHello(ctx)
 	if err != nil {
 		c.log.Info("hello failed", "error", err.Error())
-		code := websocket.StatusCode(CloseProtocol)
-		if errors.Is(err, context.DeadlineExceeded) {
-			code = CloseHelloTimeout
+		if !errors.Is(err, context.DeadlineExceeded) {
+			_ = c.conn.Close(CloseProtocol, "bad hello")
 		}
-		_ = c.conn.Close(code, "bad hello")
 		return
 	}
 
@@ -202,7 +200,7 @@ func (c *connection) run(parent context.Context) {
 	go func() { defer wg.Done(); c.ping(ctx, cancel) }()
 
 	lim := cl.Limits()
-	c.out.send(readyMsg{
+	c.out.sendFirst(readyMsg{
 		Type: "ready", SessionID: cl.ID().String(), Resumed: cl.Resumed(), LastTurnID: cl.LastTurn().Seq(),
 		AudioOut: audioOut{Codec: "pcm_s16le", Rate: c.h.opt.OutRate, FrameMS: int(audioFrame / time.Millisecond)},
 		Limits:   limits{MaxCallS: int(lim.MaxCall.Seconds()), ResumeWindowS: int(lim.ResumeWindow.Seconds())},
@@ -229,9 +227,18 @@ type helloInfo struct {
 }
 
 func (c *connection) readHello(ctx context.Context) (helloInfo, error) {
-	hctx, cancel := context.WithTimeout(ctx, c.h.opt.HelloTimeout)
-	defer cancel()
-	typ, data, err := c.conn.Read(hctx)
+	// A read that times out closes the connection without a close frame, so the timeout is a timer
+	// that closes it properly instead.
+	timedOut := make(chan struct{})
+	timer := time.AfterFunc(c.h.opt.HelloTimeout, func() {
+		close(timedOut)
+		_ = c.conn.Close(CloseHelloTimeout, "no hello")
+	})
+	typ, data, err := c.conn.Read(ctx)
+	if !timer.Stop() {
+		<-timedOut
+		return helloInfo{}, context.DeadlineExceeded
+	}
 	if err != nil {
 		return helloInfo{}, err
 	}
