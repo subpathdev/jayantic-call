@@ -59,6 +59,10 @@ func (o *observer) Mark(m call.Mark) {
 	case call.MarkHeard:
 		o.log.Debug("history updated", append(attrs, "kept", m.Detail)...)
 		o.drop(key)
+	case call.MarkTool:
+		o.log.Info("tool call", append(attrs, "detail", m.Detail)...)
+	case call.MarkConfirm:
+		o.log.Info("confirmation", append(attrs, "detail", m.Detail)...)
 	case call.MarkSpeechEnd:
 		o.set(key, func(t *turnTimes) { t.speechEnd = m.At })
 	case call.MarkTranscript:

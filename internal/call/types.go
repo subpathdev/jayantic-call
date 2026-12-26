@@ -175,8 +175,8 @@ func (t TurnID) IsZero() bool { return t.n == 0 }
 // carries no rule or secret of its own; the rules are in CanGo).
 type State uint8
 
-// The states of a call. Connecting is the transport's business (before the call exists); Confirming
-// arrives with tools.
+// The states of a call. Connecting is the transport's business (before the call exists). Confirming
+// is the wait for the user's yes or no to a write tool's read-back.
 const (
 	Idle State = iota
 	Listening
@@ -185,6 +185,7 @@ const (
 	Speaking
 	Interrupted
 	Reconnecting
+	Confirming
 )
 
 func (s State) String() string {
@@ -203,6 +204,8 @@ func (s State) String() string {
 		return "interrupted"
 	case Reconnecting:
 		return "reconnecting"
+	case Confirming:
+		return "confirming"
 	}
 	return fmt.Sprintf("state(%d)", uint8(s))
 }
@@ -216,15 +219,17 @@ func (s State) CanGo(next State) bool {
 	case Listening:
 		return next == Hearing || next == Thinking || next == Idle || next == Reconnecting
 	case Hearing:
-		return next == Thinking || next == Listening || next == Idle || next == Reconnecting
+		return next == Thinking || next == Listening || next == Idle || next == Reconnecting || next == Confirming
 	case Thinking:
 		return next == Speaking || next == Interrupted || next == Listening || next == Idle || next == Reconnecting
 	case Speaking:
-		return next == Listening || next == Interrupted || next == Idle || next == Reconnecting
+		return next == Listening || next == Interrupted || next == Idle || next == Reconnecting || next == Confirming
 	case Interrupted:
 		return next == Hearing || next == Listening || next == Idle || next == Reconnecting
 	case Reconnecting:
 		return next == Listening || next == Idle
+	case Confirming:
+		return next == Hearing || next == Listening || next == Idle || next == Reconnecting
 	}
 	return false
 }
@@ -237,6 +242,7 @@ const (
 	RoleSystem Role = iota + 1
 	RoleUser
 	RoleAssistant
+	RoleTool // the result of a tool call (turn-local, never kept in the call history)
 )
 
 func (r Role) String() string {
@@ -247,14 +253,20 @@ func (r Role) String() string {
 		return "user"
 	case RoleAssistant:
 		return "assistant"
+	case RoleTool:
+		return "tool"
 	}
 	return "unknown"
 }
 
-// Message is one entry of the chat history.
+// Message is one entry of the chat history. An assistant message may carry the tool calls the model
+// made; a tool message carries the result of the call named by CallID. Both exist only inside one
+// turn: the call history keeps the spoken text only (plain data, kept: no rule of its own).
 type Message struct {
-	Role Role
-	Text string
+	Role   Role
+	Text   string
+	Calls  []ToolCall
+	CallID string
 }
 
 func trimText(s string) string { return strings.TrimSpace(s) }

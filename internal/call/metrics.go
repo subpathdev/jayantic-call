@@ -34,6 +34,12 @@ type Metrics interface {
 	UpgradeRejected(reason RejectReason)
 	// BackendError counts a failed request to a backend.
 	BackendError(backend Backend, kind ErrorKind)
+	// ToolCall counts a tool call by its outcome. tool is a name of the catalogue ("unknown" for
+	// anything else), so the label stays small. took is the time of the call to the tool server, 0
+	// for a call that never ran.
+	ToolCall(tool ToolName, outcome ToolOutcome, took time.Duration)
+	// Confirmation counts how a spoken confirmation ended.
+	Confirmation(result ConfirmResult)
 }
 
 // NopMetrics returns a Metrics that discards everything.
@@ -41,16 +47,18 @@ func NopMetrics() Metrics { return nopMetrics{} }
 
 type nopMetrics struct{}
 
-func (nopMetrics) CallStarted()                       {}
-func (nopMetrics) CallResumed()                       {}
-func (nopMetrics) CallDetached()                      {}
-func (nopMetrics) CallEnded(EndReason, time.Duration) {}
-func (nopMetrics) Turn()                              {}
-func (nopMetrics) Stage(Stage, time.Duration)         {}
-func (nopMetrics) BargeIn(time.Duration)              {}
-func (nopMetrics) TokenRenewal(bool)                  {}
-func (nopMetrics) UpgradeRejected(RejectReason)       {}
-func (nopMetrics) BackendError(Backend, ErrorKind)    {}
+func (nopMetrics) CallStarted()                                  {}
+func (nopMetrics) CallResumed()                                  {}
+func (nopMetrics) CallDetached()                                 {}
+func (nopMetrics) CallEnded(EndReason, time.Duration)            {}
+func (nopMetrics) Turn()                                         {}
+func (nopMetrics) Stage(Stage, time.Duration)                    {}
+func (nopMetrics) BargeIn(time.Duration)                         {}
+func (nopMetrics) TokenRenewal(bool)                             {}
+func (nopMetrics) UpgradeRejected(RejectReason)                  {}
+func (nopMetrics) BackendError(Backend, ErrorKind)               {}
+func (nopMetrics) ToolCall(ToolName, ToolOutcome, time.Duration) {}
+func (nopMetrics) Confirmation(ConfirmResult)                    {}
 
 // Stage is a point of a turn that is timed from the end of the question.
 type Stage uint8
@@ -268,7 +276,7 @@ func (t *turnMetrics) Mark(mk Mark) {
 			d, bargeStop = mk.At.Sub(c.bargeAt), true
 		}
 	case MarkState:
-		if strings.HasSuffix(mk.Detail, ">listening") {
+		if strings.HasSuffix(mk.Detail, ">listening") || strings.HasSuffix(mk.Detail, ">confirming") {
 			delete(t.turns, key)
 		}
 	}

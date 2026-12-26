@@ -146,7 +146,7 @@ func (c *client) WaitIdle(ctx context.Context) error {
 	defer tick.Stop()
 	for {
 		c.mu.Lock()
-		quiet := !c.busy && c.state == "listening"
+		quiet := !c.busy && (c.state == "listening" || c.state == "confirming")
 		c.mu.Unlock()
 		if quiet && !c.opt.Speaker.Playing() {
 			return nil
@@ -521,8 +521,15 @@ func (c *client) readConn(ctx context.Context, conn *websocket.Conn) error {
 			Message  string `json:"message"`
 			Reason   string `json:"reason"`
 			InS      int    `json:"in_s"`
+			Name     string `json:"name"`
+			Phase    string `json:"phase"`
+			ExpiresS int    `json:"expires_s"`
 		}
 		if err := json.Unmarshal(data, &m); err != nil {
+			continue
+		}
+		if m.Type == "tool" {
+			c.logf("tool %s: %s (turn %d)", m.Name, m.Phase, m.TurnID)
 			continue
 		}
 		c.onControl(ctx, m.Type, m.State, m.TurnID, m.Sentence, m.Rate, m.Text, m.Code, m.Message, m.Reason, m.InS, now)
@@ -575,7 +582,7 @@ func (c *client) onControl(ctx context.Context, typ, state string, turn, sentenc
 	case "state":
 		c.mu.Lock()
 		c.state = state
-		if state == "listening" {
+		if state == "listening" || state == "confirming" { // confirming: the assistant waits for a yes or no
 			c.busy = false
 		}
 		c.mu.Unlock()

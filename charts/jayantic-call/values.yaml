@@ -30,6 +30,25 @@ config:
   # How long a stop waits for calls to say goodbye; keep it below terminationGracePeriodSeconds.
   shutdownGrace: 20s
 
+# Tool calls (ADR-0032): the service calls tool servers as a trusted service, with its own gateway
+# key per endpoint and the caller's subject in a header. Nobody has tools until an endpoint has a
+# url AND a person has an allow rule.
+tools:
+  shopping:
+    # The shopping list's MCP endpoint, e.g. https://mcp.home.subpath.de/shopping/mcp. Empty: off.
+    url: ""
+    # The call service's key for that route, from a Secret that exists already (the chart never
+    # holds a key). Leave existingSecret empty for an endpoint that needs none.
+    key:
+      existingSecret: ""
+      key: key
+  # The per-person allow-list, one rule per entry: "<Pocket ID subject>=<grant>,<grant>". A grant is
+  # a tool name (add_items), an endpoint (shopping) or "*". A person without a rule has no tools.
+  allow: []
+  # Go durations; empty keeps the defaults (15s, 30s).
+  toolTimeout: ""
+  confirmTimeout: ""
+
 # Any other CALL_* variable: name: value
 env: {}
 
@@ -68,6 +87,10 @@ networkPolicy:
     ports:
       - port: 443
         protocol: TCP
+  # Egress to the tool servers, if they are not behind the same address as the backends.
+  tools:
+    to: []
+    ports: []
 
 # Scrapes /metrics on the admin port. A PodMonitor, so the Service has no admin port.
 podMonitor:

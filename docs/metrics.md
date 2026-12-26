@@ -27,9 +27,15 @@ All names start with `jayantic_call_`. Labels are low-cardinality on purpose: **
 | `jayantic_call_upgrades_rejected_total` | counter | `reason` | connections | Connections refused before the WebSocket started. `reason`: `no_token`, `expired`, `wrong_audience`, `invalid` (bad signature, unknown key, wrong issuer, wrong person), `not_allowed` (allow-list), `unavailable` (the validator could not decide, for example the JWKS is unreachable). |
 | `jayantic_call_backend_errors_total` | counter | `backend`, `kind` | errors | Failed requests to a backend. `backend`: `stt`, `llm`, `tts`. `kind`: `timeout`, `status` (the backend answered with an error status), `cancelled` (cancelled while running), `other` (connection refused or reset, bad data). A request that is retried once and then succeeds is not counted. |
 
-Not exposed in v1: audio bytes in and out, per-person figures.
+| `jayantic_call_tool_calls_total` | counter | `tool`, `outcome` | calls | Tool calls the model made. `tool`: a tool of the catalogue (`list_items`, `list_categories`, `add_items`, `check_items`, `update_items`, `remove_items`), anything else (a name the model made up) is `other`. `outcome`: `ok`, `error` (the tool or its server reported an error, or was unreachable), `timeout`, `denied` (the person may not use it, or no such tool), `invalid` (arguments that did not fit), `cancelled` (a write that was not confirmed: no, unclear, silence, barge-in, connection loss, or a second write in one answer). |
+| `jayantic_call_tool_seconds` | histogram | `tool` | seconds | How long a call that ran took at the tool server (not the model, not the confirmation). Calls that did not run are not observed. |
+| `jayantic_call_confirmations_total` | counter | `result` | confirmations | Spoken confirmations of write tools, by how they ended. `result`: `yes` (the tool ran), `no`, `unclear` (two answers that were neither), `timeout` (no answer in 30 s), `interrupted` (the user cut the question off, or the connection was lost), `failed` (the question could not be spoken). |
 
-Buckets: `turn_stage_seconds` 0.1 to 10 s, `endpoint_hangover_seconds` 0.1 to 3 s, `bargein_stop_seconds` 1 ms to 2.5 s, `duration_seconds` 5 s to 1 h.
+Not exposed in v1: audio bytes in and out, per-person figures. Tool names are the only new labels and come from the service's catalogue, never from the user or the model.
+
+With tools, the stages of a turn that calls a tool are longer by the extra model round: `first_token` is the first piece of the model's first answer (often the tool call itself), `first_synth` and `first_audio` come after the tool result (read tool) or after the read-back (write tool). A turn that answers a yes starts at the user's yes, so its `first_audio` includes the tool call and the model's final answer. The time of the tool call alone is `tool_seconds`.
+
+Buckets: `tool_seconds` 10 ms to 15 s, `turn_stage_seconds` 0.1 to 10 s, `endpoint_hangover_seconds` 0.1 to 3 s, `bargein_stop_seconds` 1 ms to 2.5 s, `duration_seconds` 5 s to 1 h.
 
 ## PromQL examples
 
@@ -58,6 +64,17 @@ sum(rate(jayantic_call_resumes_total[1h])) / sum(rate(jayantic_call_connection_d
 # refused upgrades by reason
 sum by (reason) (rate(jayantic_call_upgrades_rejected_total[15m]))
 
+# tool calls by outcome, and the share that failed (not counting cancelled writes)
+sum by (tool, outcome) (rate(jayantic_call_tool_calls_total[1h]))
+sum(rate(jayantic_call_tool_calls_total{outcome=~"error|timeout"}[1h])) / sum(rate(jayantic_call_tool_calls_total{outcome!="cancelled"}[1h]))
+
+# tool server latency, p95 per tool
+histogram_quantile(0.95, sum by (tool, le) (rate(jayantic_call_tool_seconds_bucket[1h])))
+
+# how confirmations end (share of yes among the answered ones)
+sum by (result) (increase(jayantic_call_confirmations_total[24h]))
+sum(increase(jayantic_call_confirmations_total{result="yes"}[24h])) / sum(increase(jayantic_call_confirmations_total{result=~"yes|no|unclear"}[24h]))
+
 # calls open now, and the call-length median
 jayantic_call_active_calls
 histogram_quantile(0.5, sum by (le) (rate(jayantic_call_duration_seconds_bucket[6h])))
@@ -75,4 +92,6 @@ These are suggestions; no rule files are part of this repo and nothing is applie
 | Resumes fail | `increase(jayantic_call_calls_ended_total{reason="resume_expired"}[1h])` above `increase(jayantic_call_resumes_total[1h])` | Clients drop and do not come back: network, gateway restarts or an app bug. |
 | Login trouble | `sum(increase(jayantic_call_upgrades_rejected_total{reason=~"unavailable|invalid"}[15m])) > 5` | The JWKS is unreachable or keys changed; `expired` and `no_token` alone are mostly client behaviour. |
 | Token renewals refused | `increase(jayantic_call_token_renewals_total{result="refused"}[1h]) > 0` | A client cannot renew; its call will end at token expiry. |
+| Tool server failing | `sum(increase(jayantic_call_tool_calls_total{outcome=~"error|timeout"}[15m])) > 3` | The shopping route or its key is wrong, or the server is down. `denied` alone is the model asking for a tool the person may not use. |
+| Confirmations not understood | `increase(jayantic_call_confirmations_total{result="unclear"}[24h]) > 3` | Speech-to-text mishears the answers, or users answer with more than a yes or no. |
 | Service down | `up{job="jayantic-call"} == 0` | No scrape. |

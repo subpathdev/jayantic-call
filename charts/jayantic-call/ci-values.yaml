@@ -7,6 +7,15 @@ backendKey:
   existingSecret: call-backend-key
 devKey:
   existingSecret: call-dev-key
+tools:
+  shopping:
+    url: https://mcp.home.example/shopping/mcp
+    key:
+      existingSecret: call-shopping-key
+  allow:
+    - "jan=shopping"
+    - "anna=list_items,list_categories"
+  toolTimeout: 10s
 env:
   CALL_MAX_CALLS: "4"
 networkPolicy:

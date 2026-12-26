@@ -30,8 +30,8 @@ func TestHeardSentences(t *testing.T) {
 }
 
 func TestTrimHistory(t *testing.T) {
-	u := func(s string) Message { return Message{RoleUser, s} }
-	a := func(s string) Message { return Message{RoleAssistant, s} }
+	u := func(s string) Message { return Message{Role: RoleUser, Text: s} }
+	a := func(s string) Message { return Message{Role: RoleAssistant, Text: s} }
 	h := []Message{u("1"), a("1"), u("2"), a("2"), u("3")}
 	tests := []struct {
 		name string

@@ -1,6 +1,6 @@
 # jayantic-call
 
-The call service of the Jayantic voice assistant: **one WebSocket per call** (JSON control messages plus binary 16 kHz PCM frames), a streaming pipeline with barge-in, and the existing backends on the GPU box `llm` (Whisper and Piper through speaches and voice-router, Ollama `gemma4`). Design: the vault note *Jayantic Real Call Mode*; login: ADR-0030; tool calls (not in v1): ADR-0032. The wire protocol is in [docs/protocol.md](docs/protocol.md).
+The call service of the Jayantic voice assistant: **one WebSocket per call** (JSON control messages plus binary 16 kHz PCM frames), a streaming pipeline with barge-in, and the existing backends on the GPU box `llm` (Whisper and Piper through speaches and voice-router, Ollama `gemma4`). Design: the vault note *Jayantic Real Call Mode*; login: ADR-0030; tool calls: ADR-0032. The wire protocol is in [docs/protocol.md](docs/protocol.md).
 
 ```
 client mic ─▶ client VAD ─▶ WebSocket ─▶ utterance buffer ─▶ Whisper ─▶ text ─▶ history + prompt
@@ -10,7 +10,7 @@ client mic ─▶ client VAD ─▶ WebSocket ─▶ utterance buffer ─▶ Whi
  playback ◀─ paced binary frames (≤ 400 ms ahead) ◀──────── sentence queue ◀──────────┘
 ```
 
-Status: first version (v1). No tools yet (the `ToolRunner` port exists), no recording, no metrics endpoint, no Dockerfile or manifests (a separate step).
+Status: v1 plus tool calls (shopping first, with a spoken confirmation for changes; off until configured, see [Tools](#tools)). No recording.
 
 ## Run
 
@@ -44,9 +44,41 @@ All settings are environment variables (container friendly); the process shuts d
 | `CALL_PACING_LEAD` | `400ms` | how far ahead of playback audio is sent |
 | `CALL_SYSTEM_PROMPT` | German speech prompt | system prompt |
 | `CALL_WARMUP` | on (`off` disables) | when a new call starts, touch Whisper, the model and Piper once in the background so the first question meets loaded models and open connections (it also wakes `llm`) |
+| `CALL_TOOLS_SHOPPING_URL` | empty = off | MCP endpoint of the shopping list, e.g. `https://mcp.home.subpath.de/shopping/mcp` ([Tools](#tools)) |
+| `CALL_TOOLS_SHOPPING_KEY_FILE` | none | file with the call service's gateway key for that endpoint (read at start, never logged) |
+| `CALL_TOOLS_ALLOW` / `CALL_TOOLS_ALLOW_FILE` | empty = nobody has tools | per-person allow-list: rules `subject=grant,grant` separated by `;` or new lines (the file: one per line, `#` comments); a grant is a tool name, an endpoint (`shopping`) or `*` |
+| `CALL_TOOL_TIMEOUT`, `CALL_CONFIRM_TIMEOUT`, `CALL_TOOL_ROUNDS` | `15s`, `30s`, `4` | one tool call, the wait for a yes or no, model rounds per turn |
+| `CALL_TOOL_PROMPT` | German tool prompt | added to the system prompt of a person who has tools |
 | `CALL_LOG_LEVEL`, `CALL_SHUTDOWN_GRACE` | `info`, `10s` | |
 
 Logs are JSON lines with the call ID and the person's `sub`: call start and end, interrupts, per-turn stage latencies (`first audio` line), errors. They never carry audio, transcripts or answers, and never a token.
+
+## Tools
+
+The model can call tools during a call (ADR-0032). The call service acts as a **trusted service**: a phone token has the Voice API audience only and Pocket ID has no token exchange, so the service calls the tool server with **its own gateway key** for that endpoint and the caller's `sub` as `X-Authenticated-Subject` (the header the shopping service reads, ADR-0029: the partner sees her household's list and nothing of Jan's private items). The user's token is never forwarded.
+
+**v1 has the shopping list**, in the service's own catalogue (`internal/shoptools`; the catalogue, not the server, says what changes something):
+
+| Tool | Effect | Spoken confirmation |
+| :--- | :--- | :--- |
+| `list_items`, `list_categories` | read | no, runs at once |
+| `add_items`, `check_items`, `update_items`, `remove_items` | write | yes: "Soll ich Milch auf die Einkaufsliste setzen?" |
+
+Left out on purpose: `clear_bought` (archives every bought item at once; too much for one spoken yes) and the category tools `save_category`, `rename_category`, `merge_categories`, `delete_category`, `remove_category_name` (rare, structural, hard to read back in a sentence; the web app is the place). The service offers the model only catalogue tools the person may use, whatever the server lists.
+
+**Who may use what.** Default deny: a person without an allow rule has no tools and the call is chat only. Set the rule with the person's Pocket ID `sub` (the user ID, as in `CALL_ALLOW_SUBJECTS`; it is the `sub` claim of an access token, or the user's ID in Pocket ID's admin UI):
+
+```bash
+CALL_TOOLS_SHOPPING_URL=https://mcp.home.subpath.de/shopping/mcp
+CALL_TOOLS_SHOPPING_KEY_FILE=/secrets/tools-shopping/key
+CALL_TOOLS_ALLOW='<jan-sub>=shopping;<partner-sub>=list_items,list_categories,add_items'
+```
+
+A grant names a tool, an endpoint or `*`; a typo is an error at start. In the Helm chart: `tools.shopping.url`, `tools.shopping.key.existingSecret` and `tools.allow` (a list of such rules).
+
+**Confirmation.** A write tool never runs without the user's yes. The service speaks a read-back that it builds from the structured arguments (not the model), the state is `confirming`, and the next utterance is decided by a strict rule (`call.ParseAnswer`, German and English; anything unclear counts as no and is asked once more). Silence (30 s), a barge-in over the question, a cut-off `interrupt` and a lost connection cancel the action. The protocol is in [docs/protocol.md](docs/protocol.md), section 5.4. Logs carry the call ID, the person, the tool name, the outcome and how the confirmation ended, never arguments, read-backs or results.
+
+**MCP client.** `internal/mcpclient` uses the official Go SDK (`github.com/modelcontextprotocol/go-sdk`, Apache-2.0, v1 line, the same library the shopping server is built on). It keeps one MCP session per person; the key and that person's subject header are fixed on the session's HTTP client, so a request of one person cannot carry another's subject. The tool list is cached per endpoint (10 min); a session the server lost is replaced once. Results are text content only, cut at 4 KiB.
 
 ## Test client
 
@@ -72,10 +104,12 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 
 | Package | Role |
 | :--- | :--- |
-| `internal/call` | **Domain.** Opaque values (`CallID`, `Subject`, `Language`, `Voice`, `TurnID`, `Token` (redacted), `PCM`), enums (`State`, `Role`, `EndReason`), the ports (`Transcriber`, `Chat`/`TokenStream`, `Synthesizer`, `TokenValidator`, `Access`, `Warmer`, `ToolRunner`, `Output`, `Observer`, `Metrics`, `Clock`), the per-call `Session` (state machine, turn pipeline, barge-in, history truncation to what was heard, sentence `Chunker`) and the `Service`/`Call` use cases (open, resume, maximum duration, token renewal, idle handling, one call per person). Knows nothing about HTTP, WebSocket, Ollama or files. |
+| `internal/call` | **Domain.** Opaque values (`CallID`, `Subject`, `Language`, `Voice`, `TurnID`, `Token` (redacted), `PCM`), enums (`State`, `Role`, `EndReason`), the ports (`Transcriber`, `Chat`/`TokenStream`, `Synthesizer`, `TokenValidator`, `Access`, `Warmer`, `ToolRunner`/`ToolDef`/`ToolBackend`/`ToolChat`, `Output`, `Observer`, `Metrics`, `Clock`), the per-call `Session` (state machine, turn pipeline, barge-in, history truncation to what was heard, sentence `Chunker`) and the `Service`/`Call` use cases (open, resume, maximum duration, token renewal, idle handling, one call per person), and the tools: the `Toolbox` (catalogue, per-person allow-list with default deny, write tools only with an `Approval` that only the confirmation flow can make), the model/tool loop and the confirmation (state `Confirming`, `ParseAnswer`). Knows nothing about HTTP, WebSocket, MCP, Ollama or files. |
 | `internal/wsapi` | **Transport.** The wire types (`messages.go`), the binary frame codec, the paced `output` (implements `call.Output` for one connection) and the HTTP/WebSocket `Handler`. Depends only on `call.Service`. |
 | `internal/speaches` | Adapter: `Transcriber` (`/v1/audio/transcriptions`) and `Synthesizer` (`/v1/audio/speech` through voice-router, raw PCM). |
-| `internal/ollama` | Adapter: `Chat` over `/v1/chat/completions` server-sent events, `reasoning_effort: none`. |
+| `internal/ollama` | Adapter: `Chat` and `ToolChat` over `/v1/chat/completions` server-sent events, `reasoning_effort: none`; the `tools` parameter and tool messages in the OpenAI shape. |
+| `internal/mcpclient` | Adapter: `ToolBackend` over Streamable HTTP MCP (official Go SDK): the gateway key and the person's subject header per session, cached tool list, size-limited text results. |
+| `internal/shoptools` | The shopping catalogue (`ToolDef`s): which tools exist for a call, which change something, and the read-back in German and English. Knows the argument shapes, nothing about MCP. |
 | `internal/jwtauth` | Adapter: `TokenValidator` for Pocket ID JWTs (JWKS cached, rotation followed, throttled refresh). |
 | `internal/devauth` | Adapter: development `TokenValidator` (one API key), off by default. |
 | `internal/access` | Adapter: `Access` allow-list. |
@@ -91,7 +125,7 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 | `cmd/call`, `cmd/call-client` | Thin `main`s: an `app` struct holds the parts. |
 | `Dockerfile`, `charts/jayantic-call`, `grafana/dashboards/` | Image, Helm chart and Grafana dashboard ([docs/deploy.md](docs/deploy.md)). |
 
-Kept on purpose (Jan's Go conventions): `State`, `Role`, `EndReason`, `FailureKind` and `MarkKind` are small closed enums; `Settings`, `SessionConfig`, `OpenRequest`, `Clip`, `Mark`, `Failure`, `Tool`, `ToolCall`, `config.Config`, `jwtauth.Config`, `wsapi.Options` and `callclient.Options` are plain settings or data structs without a rule; sentinel errors (`ErrUnauthorized`, `ErrForbidden`, `ErrSessionNotFound`, `ErrCallEnded`) are matched with `errors.Is`. Values with a rule are opaque structs made by `Parse…`/`New…`.
+Kept on purpose (Jan's Go conventions): `State`, `Role`, `EndReason`, `FailureKind`, `MarkKind`, `Answer`, `ConfirmResult`, `ToolOutcome` and `ToolPhase` are small closed enums; `Settings`, `SessionConfig`, `OpenRequest`, `Clip`, `Mark`, `Failure`, `ToolSpec`, `ToolCall`, `ToolRule`, `ToolEvent`, `Message`, `Reply`, `ToolPlan`, `config.Tools`, `config.Config`, `jwtauth.Config`, `wsapi.Options` and `callclient.Options` are plain settings or data structs without a rule; sentinel errors (`ErrUnauthorized`, `ErrForbidden`, `ErrSessionNotFound`, `ErrCallEnded`) are matched with `errors.Is`. Values with a rule are opaque structs made by `Parse…`/`New…`.
 
 ## Tests
 
@@ -100,4 +134,4 @@ go build ./... && go vet ./... && go test -race ./...
 golangci-lint run ./...      # or the podman line in the Go conventions, version v2.16.0
 ```
 
-Table tests for the rules (values, state machine, history truncation, chunker, config); the domain against fakes (`internal/call`, with a manual clock for maximum duration, resume window, token expiry and idle handling); the JWT validator against a fake JWKS server with a locally generated key; the adapters against `httptest` servers; the transport against the real `call.Service` with fake STT, LLM and TTS over a real WebSocket (`internal/wsapi/wsapi_test.go` is the end-to-end test: a full turn, barge-in, reconnect and resume, maximum duration, token renewal, protocol violations); the test client against the same setup (`internal/callclient`). Not covered by tests: a real microphone and headset, a real Pocket ID token, the gateways.
+Table tests for the rules (values, state machine, history truncation, chunker, config); the domain against fakes (`internal/call`, with a manual clock for maximum duration, resume window, token expiry and idle handling); the JWT validator against a fake JWKS server with a locally generated key; the adapters against `httptest` servers; the transport against the real `call.Service` with fake STT, LLM and TTS over a real WebSocket (`internal/wsapi/wsapi_test.go` is the end-to-end test: a full turn, barge-in, reconnect and resume, maximum duration, token renewal, protocol violations; `internal/wsapi/tools_e2e_test.go` runs the tool path over a real WebSocket with the real catalogue, the real MCP client and a fake MCP server: a read, a confirmed write, a declined write, a person without rights); the answer rules, the allow-list, the confirmation flow (yes, no, unclear, silence, barge-in, cut-off interrupt, reconnect, one write at a time) and the read-backs as table tests against fakes; the MCP client against a real SDK server (subject per session, key, recovery, hidden key); the test client against the same setup (`internal/callclient`). Not covered by tests: a real microphone and headset, a real Pocket ID token, the gateways.

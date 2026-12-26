@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/subpathdev/jayantic-call/internal/access"
@@ -15,9 +17,11 @@ import (
 	"github.com/subpathdev/jayantic-call/internal/config"
 	"github.com/subpathdev/jayantic-call/internal/devauth"
 	"github.com/subpathdev/jayantic-call/internal/jwtauth"
+	"github.com/subpathdev/jayantic-call/internal/mcpclient"
 	"github.com/subpathdev/jayantic-call/internal/obslog"
 	"github.com/subpathdev/jayantic-call/internal/ollama"
 	"github.com/subpathdev/jayantic-call/internal/prommetrics"
+	"github.com/subpathdev/jayantic-call/internal/shoptools"
 	"github.com/subpathdev/jayantic-call/internal/speaches"
 	"github.com/subpathdev/jayantic-call/internal/upstream"
 	"github.com/subpathdev/jayantic-call/internal/warmup"
@@ -31,6 +35,7 @@ type app struct {
 	handler wsapi.Handler
 	metrics prommetrics.Registry
 	log     *slog.Logger
+	closers []io.Closer
 }
 
 func run(ctx context.Context, getenv func(string) string, stderr io.Writer) error {
@@ -82,7 +87,11 @@ func newApp(getenv func(string) string, stderr io.Writer) (*app, error) {
 	if cfg.Warmup {
 		warmer = warmup.New(transcriber, chat, synth)
 	}
-	metrics := prommetrics.New()
+	metrics := prommetrics.New(prommetrics.WithTools(shoptools.Names()...))
+	tools, toolChat, closers, err := newTools(cfg, clk, llm, log)
+	if err != nil {
+		return nil, err
+	}
 	svc, err := call.NewService(cfg.Call, call.Deps{
 		Transcriber: transcriber,
 		Chat:        chat,
@@ -90,7 +99,8 @@ func newApp(getenv func(string) string, stderr io.Writer) (*app, error) {
 		Warmer:      warmer,
 		Validator:   validator,
 		Access:      access.NewAllowList(cfg.AllowSubjects),
-		Tools:       call.NoTools(),
+		Tools:       tools,
+		ToolChat:    toolChat,
 		Clock:       clk,
 		Observer:    obslog.New(log),
 		Metrics:     metrics,
@@ -102,7 +112,56 @@ func newApp(getenv func(string) string, stderr io.Writer) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &app{cfg: cfg, svc: svc, handler: h, metrics: metrics, log: log}, nil
+	return &app{cfg: cfg, svc: svc, handler: h, metrics: metrics, log: log, closers: closers}, nil
+}
+
+// newTools builds the tool side: the catalogue, one MCP backend per configured endpoint, the
+// allow-list and the model with tools. Without a configured endpoint or without any allow-list rule
+// there are no tools (the call is chat only).
+func newTools(cfg config.Config, clk call.Clock, llm upstream.Upstream, log *slog.Logger) (call.ToolRunner, call.ToolChat, []io.Closer, error) {
+	rules := cfg.Tools.Allow
+	if cfg.Tools.AllowFile != "" {
+		b, err := os.ReadFile(cfg.Tools.AllowFile)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("CALL_TOOLS_ALLOW_FILE: %w", err)
+		}
+		more, err := config.ParseToolRules(string(b))
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("CALL_TOOLS_ALLOW_FILE: %w", err)
+		}
+		rules = append(rules, more...)
+	}
+	backends := map[call.Endpoint]call.ToolBackend{}
+	var closers []io.Closer
+	if cfg.Tools.ShoppingURL != "" {
+		var key upstream.Key
+		if cfg.Tools.ShoppingKeyFile != "" {
+			var err error
+			if key, err = upstream.LoadKey(cfg.Tools.ShoppingKeyFile); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		b, err := mcpclient.New(mcpclient.Config{URL: cfg.Tools.ShoppingURL, Key: key}, clk)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ep, err := call.ParseEndpoint(shoptools.EndpointName)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		backends[ep] = b
+		closers = append(closers, b)
+	}
+	if len(backends) == 0 || len(rules) == 0 {
+		log.Info("tools are off", "endpoints", len(backends), "allow_rules", len(rules))
+		return call.NoTools(), nil, closers, nil
+	}
+	tb, err := call.NewToolbox(call.ToolboxConfig{Catalogue: shoptools.Catalogue(), Backends: backends, Rules: rules})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	log.Info("tools are on", "endpoints", len(backends), "allow_rules", len(rules))
+	return tb, ollama.NewToolChat(llm, cfg.ChatModel), closers, nil
 }
 
 // newValidator builds the Pocket ID validator, and the development validator next to it only if a
@@ -188,6 +247,11 @@ func (a *app) serveOn(ctx context.Context, ln, adminLn net.Listener) error {
 	case <-ctx.Done():
 	}
 	a.log.Info("shutting down")
+	defer func() {
+		for _, c := range a.closers {
+			_ = c.Close()
+		}
+	}()
 	a.svc.Shutdown() // tells every client (bye, close 1001) so it can reconnect elsewhere
 	sctx, cancel := context.WithTimeout(context.Background(), a.cfg.ShutdownGrace)
 	defer cancel()
