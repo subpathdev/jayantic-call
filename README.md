@@ -89,7 +89,7 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 | `internal/callclient`, `internal/vad` | The test client's logic (protocol client, sources, speaker, report) and the energy endpointer. |
 | `internal/calltest` | Fakes of the ports for tests (clock, STT, LLM, TTS, output, validator). |
 | `cmd/call`, `cmd/call-client` | Thin `main`s: an `app` struct holds the parts. |
-| `Dockerfile`, `charts/jayantic-call`, `grafana/` | Image, Helm chart and Grafana dashboard ([docs/deploy.md](docs/deploy.md)). |
+| `Dockerfile`, `charts/jayantic-call`, `grafana/dashboards/` | Image, Helm chart and Grafana dashboard ([docs/deploy.md](docs/deploy.md)). |
 
 Kept on purpose (Jan's Go conventions): `State`, `Role`, `EndReason`, `FailureKind` and `MarkKind` are small closed enums; `Settings`, `SessionConfig`, `OpenRequest`, `Clip`, `Mark`, `Failure`, `Tool`, `ToolCall`, `config.Config`, `jwtauth.Config`, `wsapi.Options` and `callclient.Options` are plain settings or data structs without a rule; sentinel errors (`ErrUnauthorized`, `ErrForbidden`, `ErrSessionNotFound`, `ErrCallEnded`) are matched with `errors.Is`. Values with a rule are opaque structs made by `Parse…`/`New…`.
 

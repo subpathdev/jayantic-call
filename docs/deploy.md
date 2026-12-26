@@ -6,7 +6,7 @@ Three artifacts, none applied anywhere from this repo:
 | :--- | :--- |
 | `Dockerfile` | Static binary on `scratch` plus the CA bundle, user 65532, about 11 MB. `docker build --build-arg VERSION=1.2.3 .` sets the version the service logs. |
 | `charts/jayantic-call/` | Helm chart: Deployment (one replica, `Recreate`), Service (call port only), optional NetworkPolicy and PodMonitor. |
-| `grafana/jayantic-call.json` | Grafana dashboard (`dashboard.grafana.app/v1`, UID `jayantic-call`). |
+| `grafana/dashboards/jayantic-call.json` | Grafana dashboard (`dashboard.grafana.app/v1`, UID `jayantic-call`), synced by Grafana Git Sync from this repository. |
 
 ## Image
 
@@ -51,6 +51,22 @@ spec:
 
 The gateway route (a WebSocket route to Service port 8080 with the Pocket ID JWT policy) belongs to the cluster repo; see `docs/protocol.md` for what the gateway has to let through (subprotocol `jayantic.call.v1`, no idle timeout shorter than a call).
 
-## Dashboard
+## Dashboard and Grafana Git Sync
 
-The file is a Git-synced resource like the ones in the cluster repo's `grafana/dashboards/`: copy it there (the cluster repo's rules say every dashboard lives in Git and uses only provisioned datasources; this one uses the datasource UID `prometheus`). The `job` variable picks the scrape job; it filters only the process panels. All 30 queries pass `promtool check rules`. It has not been loaded into a Grafana yet.
+The dashboard is a `dashboard.grafana.app/v1` resource in `grafana/dashboards/`, the same format as the dashboards of the cluster repo. Grafana picks it up through Git Sync **from this repository**; nothing is copied to another repo.
+
+Git Sync is set up in Grafana (not in Kubernetes), as a *repository* resource. The cluster repo registers it in Git (`clusters/smart-home/monitoring/grafana-git-sync/`: a JSON spec and a Job that PUTs it to Grafana's provisioning API), next to the existing `smart-home` repository:
+
+| Setting | Value |
+| :--- | :--- |
+| `type` / `github.url` / `github.branch` / `github.path` | `github` / `https://github.com/subpathdev/jayantic-call` / `main` / `grafana/dashboards` |
+| `sync.target` | `folder`: the dashboards land in their own Grafana folder named after the repository title. (Only one repository may use the whole instance as target; with `folder` several repositories coexist.) |
+| `sync.intervalSeconds` | 60 (polling) |
+| `workflows` | `["branch"]`: saving in the Grafana UI opens a pull request; merged changes flow back |
+| `webhook.disabled` | `true` when Grafana is LAN-only (GitHub could not deliver it) |
+| Token | A GitHub token is needed even though the repository is public: fine-grained, only this repository, Contents and Pull requests read/write (read-only if the UI should never open PRs). Stored in a Secret in Grafana's namespace and sent in the registration call (`secure.token.create`). No webhook permission. |
+| Limit | Grafana allows 10 repositories by default (`[provisioning] max_repositories`), 0 means unlimited. |
+
+By hand in the Grafana UI instead: *Administration → General → Provisioning → Connect to repository*: choose GitHub, paste the token, repository `subpathdev/jayantic-call`, branch `main`, path `grafana/dashboards`, sync target *folder*, workflow *branch*, save. The Git route is preferred: the cluster repo's audit job reports every dashboard that is not managed by a Git Sync repository, so the cluster repo has to know both repositories.
+
+The queries are checked in CI (`scripts/dashboard-rules.py` + `promtool check rules`). A dashboard UID that already exists in Grafana as an unmanaged dashboard is skipped by Git Sync; there is none for `jayantic-call`.
