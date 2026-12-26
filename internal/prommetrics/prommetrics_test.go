@@ -124,7 +124,7 @@ func TestToolAndConfirmationMetrics(t *testing.T) {
 	r.Confirmation(call.ConfirmYes)
 
 	rec := httptest.NewRecorder()
-	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	r.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
 	for _, want := range []string{
 		`jayantic_call_tool_calls_total{outcome="ok",tool="add_items"} 1`,

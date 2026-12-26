@@ -58,7 +58,7 @@ func validName(s string, max int, sep rune) bool {
 		return false
 	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == sep) {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != sep {
 			return false
 		}
 	}
@@ -365,7 +365,7 @@ func (tb *toolbox) Plan(_ context.Context, subject Subject, lang Language, call 
 	}
 	rb, err := d.Readback(lang, call.Args)
 	if err != nil {
-		return ToolPlan{}, fmt.Errorf("%w: %v", ErrToolArgs, err)
+		return ToolPlan{}, fmt.Errorf("%w: %w", ErrToolArgs, err)
 	}
 	if strings.TrimSpace(rb) == "" {
 		return ToolPlan{}, fmt.Errorf("%w: nothing to read back", ErrToolArgs)

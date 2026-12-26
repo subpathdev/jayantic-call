@@ -153,7 +153,7 @@ func (s *session) system(withTools bool) []Message {
 func (s *session) answer(t *turn, conv []Message, round int) {
 	specs := s.toolSpecs(t)
 	v := s.newVoice(t)
-	first := round == 0
+	first := true // the first model piece of this turn, whichever round it comes in
 	var ask *pending
 
 	for ask == nil {
@@ -189,7 +189,7 @@ func (s *session) answer(t *turn, conv []Message, round int) {
 		}
 		conv = append(conv, Message{Role: RoleAssistant, Text: said, Calls: calls})
 		var results []Message
-		results, ask = s.handleCalls(t, v, calls, conv, round)
+		results, ask = s.handleCalls(t, calls, conv, round)
 		if ask == nil {
 			conv = append(conv, results...)
 			continue
@@ -245,7 +245,7 @@ func (s *session) consume(t *turn, v *voice, stream ReplyStream, first *bool) (c
 // handleCalls goes through the calls of one answer. Read tools run now. The first write tool becomes
 // the pending confirmation; any further write is told "not run" and may be asked again later. The
 // results are in the order of the calls; the slot of the pending call stays empty.
-func (s *session) handleCalls(t *turn, v *voice, calls []ToolCall, conv []Message, round int) ([]Message, *pending) {
+func (s *session) handleCalls(t *turn, calls []ToolCall, conv []Message, round int) ([]Message, *pending) {
 	results := make([]Message, len(calls))
 	var ask *pending
 	for i, c := range calls {

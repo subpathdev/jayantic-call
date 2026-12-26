@@ -110,7 +110,7 @@ func (c *chat) open(ctx context.Context, history []call.Message, tools []call.To
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
-	resp, err := c.gw.Do(httpReq) //nolint:bodyclose // the body is closed by the stream returned below
+	resp, err := c.gw.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("chat: %w", err)
 	}

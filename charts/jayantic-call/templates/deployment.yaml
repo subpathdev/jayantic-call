@@ -57,6 +57,26 @@ spec:
             - name: CALL_DEV_KEY_FILE
               value: /secrets/dev/{{ .Values.devKey.key }}
             {{- end }}
+            {{- with .Values.tools.shopping.url }}
+            - name: CALL_TOOLS_SHOPPING_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.tools.shopping.key.existingSecret }}
+            - name: CALL_TOOLS_SHOPPING_KEY_FILE
+              value: /secrets/tools-shopping/{{ .Values.tools.shopping.key.key }}
+            {{- end }}
+            {{- with .Values.tools.allow }}
+            - name: CALL_TOOLS_ALLOW
+              value: {{ join ";" . | quote }}
+            {{- end }}
+            {{- with .Values.tools.toolTimeout }}
+            - name: CALL_TOOL_TIMEOUT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.tools.confirmTimeout }}
+            - name: CALL_CONFIRM_TIMEOUT
+              value: {{ . | quote }}
+            {{- end }}
             {{- range $name, $value := .Values.env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
@@ -93,6 +113,11 @@ spec:
               mountPath: /secrets/dev
               readOnly: true
             {{- end }}
+            {{- if .Values.tools.shopping.key.existingSecret }}
+            - name: tools-shopping-key
+              mountPath: /secrets/tools-shopping
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
@@ -106,5 +131,11 @@ spec:
         - name: dev-key
           secret:
             secretName: {{ .Values.devKey.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.tools.shopping.key.existingSecret }}
+        - name: tools-shopping-key
+          secret:
+            secretName: {{ .Values.tools.shopping.key.existingSecret }}
             defaultMode: 0440
         {{- end }}

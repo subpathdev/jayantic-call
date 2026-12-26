@@ -2,6 +2,7 @@ package ollama
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -44,7 +45,7 @@ func (s *replyStream) Next() (call.Reply, error) {
 			return call.Reply{Call: &c}, nil
 		}
 		chunk, err := s.chunk()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			s.finish()
 			continue
 		}

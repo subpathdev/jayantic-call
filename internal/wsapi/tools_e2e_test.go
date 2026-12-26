@@ -208,7 +208,7 @@ func TestToolWriteConfirmedOverTheWire(t *testing.T) {
 
 	var sb strings.Builder
 	rec := httptest.NewRecorder()
-	te.prom.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	te.prom.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	b, _ := io.ReadAll(rec.Body)
 	sb.Write(b)
 	for _, want := range []string{

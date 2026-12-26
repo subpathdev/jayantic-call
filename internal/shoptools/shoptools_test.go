@@ -64,7 +64,7 @@ func TestReadback(t *testing.T) {
 		{"remove", "remove_items", "de", `{"names":["Milch"]}`, "Soll ich Milch von der Einkaufsliste löschen?"},
 		{"remove english", "remove_items", "en", `{"names":["Milk"]}`, "Shall I delete Milk from the shopping list?"},
 		{"update quantity", "update_items", "de", `{"names":["Butter"],"quantity":"3"}`, "Soll ich bei Butter die Menge auf 3 setzen?"},
-		{"update two fields", "update_items", "de", `{"names":["Butter"],"quantity":"3","category":"Supermarkt"}`, "Soll ich bei Butter die Menge auf 3 setzen und die Kategorie auf Supermarkt setzen?"},
+		{"update two fields", "update_items", "de", `{"names":["Butter"],"quantity":"3","category":"Drogerie"}`, "Soll ich bei Butter die Menge auf 3 setzen und die Kategorie auf Drogerie setzen?"},
 		{"update clears the date", "update_items", "de", `{"names":["Butter"],"buy_on":""}`, "Soll ich bei Butter den Termin entfernen?"},
 		{"update undo a tick", "update_items", "de", `{"names":["Milch"],"bought":false}`, "Soll ich Milch wieder auf die Einkaufsliste setzen?"},
 		{"update tick", "update_items", "de", `{"names":["Milch"],"bought":true}`, "Soll ich Milch als gekauft abhaken?"},

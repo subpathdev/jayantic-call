@@ -276,7 +276,7 @@ func (t *turnMetrics) Mark(mk Mark) {
 			d, bargeStop = mk.At.Sub(c.bargeAt), true
 		}
 	case MarkState:
-		if strings.HasSuffix(mk.Detail, ">listening") {
+		if strings.HasSuffix(mk.Detail, ">listening") || strings.HasSuffix(mk.Detail, ">confirming") {
 			delete(t.turns, key)
 		}
 	}

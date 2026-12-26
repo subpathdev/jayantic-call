@@ -21,9 +21,9 @@ Text messages are JSON objects with a `type`. Unknown fields are ignored in both
 
 Binary messages carry audio (section 3).
 
-Client to server: `hello`, `speech.start`, `speech.end`, `speech.cancel`, `interrupt`, `token`, `ping`, `bye` (and `confirm`, reserved: answered with `error unsupported` until calls have tools).
+Client to server: `hello`, `speech.start`, `speech.end`, `speech.cancel`, `interrupt`, `token`, `ping`, `bye` (and `confirm`, reserved: answered with `error unsupported`; a confirmation is answered by voice, section 5.4).
 
-Server to client: `ready`, `state`, `transcript.final`, `reply.text`, `audio.start`, `audio.end`, `turn.done`, `turn.cancelled`, `token.expiring`, `token.ok`, `error`, `bye`, `pong`.
+Server to client: `ready`, `state`, `transcript.final`, `reply.text`, `audio.start`, `audio.end`, `turn.done`, `turn.cancelled`, `tool`, `token.expiring`, `token.ok`, `error`, `bye`, `pong`.
 
 ## 3. Audio
 
@@ -96,6 +96,9 @@ stateDiagram-v2
   thinking --> speaking: first audio
   thinking --> interrupted: speech.start / interrupt
   speaking --> listening: all audio sent
+  speaking --> confirming: the question of a write tool was sent
+  confirming --> hearing: speech.start (the answer)
+  confirming --> listening: 30 s without an answer / interrupt (question cut off)
   speaking --> interrupted: speech.start / interrupt
   interrupted --> hearing: speech.start
   interrupted --> listening: interrupt (no speech follows)
@@ -104,6 +107,7 @@ stateDiagram-v2
   hearing --> reconnecting: connection lost
   thinking --> reconnecting: connection lost
   speaking --> reconnecting: connection lost
+  confirming --> reconnecting: connection lost
   reconnecting --> listening: resumed
   listening --> [*]: bye / idle / max duration
 ```
@@ -114,11 +118,12 @@ stateDiagram-v2
 | `hearing` | The service is collecting an utterance. |
 | `thinking` | Speech-to-text, model or speech synthesis is running; no audio yet. |
 | `speaking` | Audio of the answer is being sent. |
+| `confirming` | The service asked "Soll ich …?" before a tool that changes something, sent the whole question and waits for the user's yes or no (section 5.4). The client treats it like `listening`: the microphone is open for the answer. |
 | `interrupted` | A running turn was cancelled (transient; followed by `hearing` or `listening` within milliseconds). |
 | `reconnecting` | Only seen by a client whose connection was replaced; a dropped connection cannot receive it. |
 | `idle` | The call ended. |
 
-The states `connecting` and `confirming` of the design note do not exist in v1 (`connecting` is the client's own state before `ready`; confirmations arrive with tools).
+The state `connecting` of the design note does not exist on the wire (it is the client's own state before `ready`). `confirming` is entered from `speaking` (not from `listening` as in the note), because the question is an answer of its own.
 
 ## 5. Messages
 
@@ -194,7 +199,7 @@ All JSON examples are complete messages. `turn_id` is a positive integer, counte
 | `code` | `fatal` | Meaning |
 | :--- | :--- | :--- |
 | `stt_failed`, `model_failed`, `tts_failed` | no | A stage of the turn failed; the service goes back to `listening`. The client may tell the user. |
-| `unsupported` | no | Unknown message type, or `confirm` (no tools yet). |
+| `unsupported` | no | Unknown message type, or `confirm` (answer by voice). |
 | `bad_frame` | no | A binary message was malformed and ignored. |
 | `token_invalid` | no | The token of a `token` message was refused. |
 | `protocol` | yes | Malformed JSON or a bad message; the service closes with `4400`. |
@@ -203,6 +208,17 @@ All JSON examples are complete messages. `turn_id` is a positive integer, counte
 | `internal` | yes | Closes with `4500`. |
 
 `message` is for logs and developers, not for the user; it never contains what was said.
+
+**`tool`** `{"type":"tool","turn_id":7,"name":"add_items","phase":"confirm","expires_s":30}` — a tool call of the model, for the client's display (a spinner, a chip "Einkaufsliste"). It carries **never arguments or results**; what the user needs to hear arrives as `reply.text` and audio. Only tools of the service's catalogue are named; `expires_s` is present only with `confirm`.
+
+| `phase` | Meaning |
+| :--- | :--- |
+| `started` | The call runs now (a read tool at once, a write tool after the user's yes). |
+| `done` | It succeeded. |
+| `failed` | It failed: the person may not use it, the arguments did not fit, the server was unreachable, or it timed out. The model tells the user. |
+| `confirm` | A write tool waits for the user's yes (state `confirming` follows `turn.done`; the order is `turn.done`, `state confirming`, `tool … confirm`). `expires_s` is how long the service waits. |
+| `declined` | The user said no, or the answer was unclear twice. Nothing ran. |
+| `cancelled` | Nothing ran because the user cut the question off, did not answer in time, or the connection was lost. |
 
 **`bye`** `{"type":"bye","reason":"max_duration"}` — the service ends the call; the close frame follows. `reason`: `max_duration`, `idle`, `token_expired`, `replaced`, `shutdown`.
 
@@ -218,6 +234,40 @@ The service's own question "Bist du noch da?" (section 8) is a turn like any oth
 4. Drop binary frames of cancelled turns that are still in flight (their `turn_id` is older than the newest `turn.cancelled`/`transcript.final`).
 
 If the client cannot know the turn (the question is still being transcribed), it just sends `speech.start`: the service cancels the turn itself and estimates what was heard from what it sent and the time since. The measured stop time on the service side is 0 to 1 ms after the message arrives.
+
+### 5.4 Tool calls and the spoken confirmation
+
+When the person may use tools (an allow-list in the service, ADR-0032; without a rule there are none), the model may call them during a turn. For the client this changes nothing about the audio messages: a turn is still `transcript.final`, `reply.text`, audio, `turn.done`. The extra messages are `tool` events and the state `confirming`.
+
+**Read tools** (for example `list_items`) run at once: `tool started`, `tool done`, then the answer is spoken as usual. The turn is a little longer (about 0.2 to 0.3 s more before the first word, measured).
+
+**Write tools** (`add_items`, `check_items`, `update_items`, `remove_items`) never run without a yes:
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant S as Call service
+  C->>S: speech "Setz Milch auf die Liste" (speech.start … speech.end)
+  S-->>C: transcript.final
+  S-->>C: reply.text "Soll ich Milch auf die Einkaufsliste setzen?" + audio
+  S-->>C: turn.done
+  S-->>C: state confirming
+  S-->>C: tool add_items confirm (expires_s 30)
+  C->>S: speech "Ja, bitte" (speech.start … speech.end)
+  S-->>C: transcript.final
+  S-->>C: tool add_items started, tool add_items done
+  S-->>C: reply.text "Ich habe Milch auf die Liste gesetzt." + audio
+  S-->>C: turn.done, state listening
+```
+
+1. The question is built **by the service** from the structured arguments of the call, not by the model, and is spoken like any answer. It names every item the call would change (at most 8 per call; more are refused and the model is told).
+2. After the whole question was sent the state is `confirming`. The user's next utterance is the answer; the client sends it as for any utterance. There is no separate protocol message for it (the reserved `confirm` message is not used).
+3. The answer is decided by a strict rule (`call.ParseAnswer`, German and English words together): **yes** only if every word is a yes word ("ja", "mach das", "okay", "yes please") or a filler ("bitte", "das") and there is no no-word; **no** if a no-word is there and no yes-word ("nein", "lieber nicht", "stopp", "abbrechen"); everything else is unclear ("ja aber mit Hafermilch", "vielleicht", "ja nein", a new question). A reply of more than 8 words is unclear.
+4. Yes: the call runs, `tool started`, `tool done`, and the model answers with the result. No: the service says "Okay, ich habe nichts geändert." and nothing ran (`tool declined`). Unclear: the service asks once more ("Das habe ich nicht verstanden. Bitte sag Ja oder Nein. Soll ich …?"); unclear again counts as no ("Ich habe dich nicht verstanden, deshalb habe ich nichts geändert.").
+5. **Nothing else counts as a yes**: not silence, not a barge-in, not a reconnect. If the user speaks **while the question is still being sent** (`speech.start` in `speaking`), or sends an `interrupt` that shows the question was cut off (`played_ms` shorter than the question by more than 400 ms), the action is cancelled (`tool cancelled`) and the utterance is handled as a new turn. No answer within `CALL_CONFIRM_TIMEOUT` (30 s) cancels it and returns to `listening` without a spoken message. A connection loss cancels it; a resumed call starts in `listening` with nothing pending.
+6. A client that has a "yes"/"no" button could later send the reserved `confirm`; v1 answers `error unsupported`.
+
+The call history keeps the dialogue as spoken: the user's request, the question, the user's answer and the final answer. Tool arguments and results are not kept after the turn.
 
 ## 6. Token lifetime
 
@@ -250,6 +300,8 @@ Mobile networks drop connections, and a gateway restart cuts every call. A call 
 | Resume window | 60 s | afterwards the call is gone |
 | "Still there?" | after 60 s of silence while `listening` | the service speaks "Bist du noch da?" (`Are you still there?` for `lang` other than `de`) |
 | End after silence | 120 s of silence | `bye` `idle`, close `4411`. Any `speech.start` or `interrupt` resets both timers |
+| Confirmation | 30 s (`CALL_CONFIRM_TIMEOUT`) | no answer to a read-back: the action is cancelled, back to `listening` |
+| Tool call | 15 s (`CALL_TOOL_TIMEOUT`) | the call fails with `tool failed`, the model tells the user; at most 4 model rounds per turn |
 | Token grace | 15 s after expiry | see section 6 |
 | WebSocket ping | every 15 s from the service, answer within 10 s | an unanswered ping ends the connection (the call is parked) |
 | Binary messages | 200 per second | close `4429` |
@@ -277,7 +329,7 @@ Mobile networks drop connections, and a gateway restart cuts every call. A call 
 
 ## 10. Privacy
 
-The service stores no audio and writes no text anywhere: audio exists in memory for the length of an utterance, transcripts and answers only in the in-memory history of the call (dropped with the call, at the latest 60 s after the connection ended). Logs carry the call ID, the person's `sub`, state changes, stage latencies and error classes, never audio or text. The access token is never logged.
+The service stores no audio and writes no text anywhere: audio exists in memory for the length of an utterance, transcripts and answers only in the in-memory history of the call (dropped with the call, at the latest 60 s after the connection ended). Logs carry the call ID, the person's `sub`, state changes, stage latencies and error classes, never audio or text. For tool calls they carry the tool name, the outcome, the duration and how a confirmation ended (yes, no, unclear, timeout, interrupted), never the arguments, the read-back or the result. The access token is never logged.
 
 ## Deviations from the design note
 
@@ -292,7 +344,9 @@ The design note (section 3, "Protocol (for the spec)") was a proposal; v1 differ
 | `interrupt` sets state `interrupted` for the next utterance | `interrupt` ends in `listening`; `interrupted` is transient | an interrupt without speech (a button) must not leave the call stuck |
 | `speech.start`/`speech.end` only | added `speech.cancel` | the client VAD drops too-short speech |
 | — | added `token.ok`, `bye` (server), `turn.done` | clients need an answer to `token` and a reason for a service-side end |
-| `tool.call`, `confirm.request`, `confirm` | reserved, not sent in v1 | tools are not part of v1 |
+| `tool.call` (`summary`), `confirm.request` | replaced by `tool` (`name`, `phase`, never arguments) | the question is spoken and shown as `reply.text`, so a separate prompt message would repeat it; no `expires_s` outside the `confirm` phase |
+| `confirm` (button) | reserved, answered with `error unsupported` | the yes or no is spoken (section 5.4) |
+| state `confirming` after `listening` | entered after `speaking` | the question is an answer of its own |
 | `transcript.partial` | reserved, not sent | no partial results from speaches |
 | `limits.max_call_s` | plus `resume_window_s`, `token_expires_in_s` | |
 | Mic frames only inside speech | same (explicit) | |

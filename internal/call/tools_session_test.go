@@ -426,7 +426,7 @@ func TestOnlyOneWriteIsAskedAtATime(t *testing.T) {
 
 func TestInvalidReadbackIsReportedToTheModelNotAsked(t *testing.T) {
 	tr := newToolRig(t, toolRigOpts{grants: []string{"shopping"}, rounds: []calltest.Round{
-		{Calls: []call.ToolCall{call.ToolCall{ID: "c9", Name: addCall.Name}}}, // no arguments at all
+		{Calls: []call.ToolCall{{ID: "c9", Name: addCall.Name}}}, // no arguments at all
 		{Text: "Das habe ich nicht verstanden."},
 	}})
 	tr.say()
