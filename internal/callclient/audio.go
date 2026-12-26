@@ -151,7 +151,7 @@ func NewMicSource() (Source, error) {
 	s := &micSource{frames: make(chan Frame, 512), cancel: cancel}
 	go func() {
 		defer close(s.frames)
-		defer cmd.Wait()
+		defer func() { _ = cmd.Wait() }()
 		for {
 			buf := make([]byte, FrameBytes)
 			if _, err := io.ReadFull(out, buf); err != nil {
@@ -237,7 +237,7 @@ func (s *speaker) Write(turn uint32, rate int, pcm []byte) error {
 	}
 	if s.cmd == nil || s.rate != rate {
 		s.killLocked()
-		cmd := exec.Command(s.paplay, "--raw", "--format=s16le", "--channels=1", "--rate="+strconv.Itoa(rate), "--latency-msec=40")
+		cmd := exec.CommandContext(context.Background(), s.paplay, "--raw", "--format=s16le", "--channels=1", "--rate="+strconv.Itoa(rate), "--latency-msec=40")
 		in, err := cmd.StdinPipe()
 		if err != nil {
 			return err
@@ -288,7 +288,7 @@ func (s *speaker) killLocked() {
 		return
 	}
 	_ = s.cmd.Process.Kill()
-	go s.cmd.Wait()
+	go func(c *exec.Cmd) { _ = c.Wait() }(s.cmd)
 	s.cmd, s.in = nil, nil
 }
 

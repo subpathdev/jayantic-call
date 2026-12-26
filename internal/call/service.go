@@ -388,10 +388,10 @@ func (c *callState) end(reason EndReason) {
 func (c *callState) watch() {
 	clk := c.svc.d.Clock
 	for {
-		wait, _ := c.nextWait()
+		wait := c.nextWait()
 		if wait <= 0 {
 			c.fire() // something is due now
-			if wait, _ = c.nextWait(); wait <= 0 {
+			if wait = c.nextWait(); wait <= 0 {
 				wait = 100 * time.Millisecond // nothing resolved it: do not spin
 			}
 		}
@@ -406,7 +406,7 @@ func (c *callState) watch() {
 }
 
 // nextWait is the time until the next limit needs attention (zero or negative: now).
-func (c *callState) nextWait() (time.Duration, bool) {
+func (c *callState) nextWait() time.Duration {
 	set := c.svc.set
 	since, quiet := c.sess.IdleSince() // before c.mu: the session never calls back into the call under its lock
 	now := c.svc.d.Clock.Now()
@@ -434,7 +434,7 @@ func (c *callState) nextWait() (time.Duration, bool) {
 			}
 		}
 	}
-	return next.Sub(now), true
+	return next.Sub(now)
 }
 
 // fire acts on every limit that has been reached.

@@ -131,7 +131,7 @@ func (f firstOf) Validate(ctx context.Context, t call.Token) (call.Identity, err
 
 // serve runs the HTTP server until ctx is cancelled, then ends the calls and shuts down gracefully.
 func (a *app) serve(ctx context.Context) error {
-	ln, err := net.Listen("tcp", a.cfg.Addr)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.Addr)
 	if err != nil {
 		return err
 	}

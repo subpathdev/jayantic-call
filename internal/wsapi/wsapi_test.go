@@ -204,7 +204,7 @@ func TestUpgradeIsRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req, _ := http.NewRequest("GET", e.srv.URL+"/voice/v1/call", nil)
+			req, _ := http.NewRequest(http.MethodGet, e.srv.URL+"/voice/v1/call", nil)
 			req.Header.Set("Connection", "Upgrade")
 			req.Header.Set("Upgrade", "websocket")
 			req.Header.Set("Sec-WebSocket-Version", "13")
@@ -237,7 +237,7 @@ func TestHealth(t *testing.T) {
 	e := newEnv(t, call.Settings{}, wsapi.Options{})
 	for _, p := range []string{"/healthz", "/readyz"} {
 		resp, err := http.Get(e.srv.URL + p)
-		if err != nil || resp.StatusCode != 200 {
+		if err != nil || resp.StatusCode != http.StatusOK {
 			t.Errorf("%s: %v %v", p, resp, err)
 		}
 		resp.Body.Close()

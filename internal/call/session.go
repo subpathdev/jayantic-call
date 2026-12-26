@@ -172,10 +172,10 @@ func (s *session) markNow(t TurnID, k MarkKind, detail string) {
 }
 
 // transition changes the state if the design allows it. Callers hold s.mu.
-func (s *session) transition(t TurnID, to State) bool {
+func (s *session) transition(t TurnID, to State) {
 	if !s.state.CanGo(to) {
 		s.markNow(t, MarkError, fmt.Sprintf("illegal transition %s>%s", s.state, to))
-		return false
+		return
 	}
 	s.markNow(t, MarkState, fmt.Sprintf("%s>%s", s.state, to))
 	s.state = to
@@ -183,7 +183,6 @@ func (s *session) transition(t TurnID, to State) bool {
 		s.since = s.d.Clock.Now()
 	}
 	s.d.Output.State(to)
-	return true
 }
 
 func (s *session) State() State {

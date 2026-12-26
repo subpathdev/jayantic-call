@@ -107,7 +107,7 @@ func (v *validator) Validate(ctx context.Context, token call.Token) (call.Identi
 	}
 	id, err := call.NewIdentity(subject, std.Expiry.Time())
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", call.ErrUnauthorized, err)
+		return nil, fmt.Errorf("%w: %w", call.ErrUnauthorized, err)
 	}
 	return id, nil
 }
@@ -142,7 +142,7 @@ func (v *validator) key(ctx context.Context, kid string) (jose.JSONWebKey, error
 			if k, ok := v.find(kid); ok { // keep working on the old set if the provider is down
 				return k, nil
 			}
-			return jose.JSONWebKey{}, fmt.Errorf("%w: cannot load signing keys: %v", call.ErrUnauthorized, err)
+			return jose.JSONWebKey{}, fmt.Errorf("%w: cannot load signing keys: %w", call.ErrUnauthorized, err)
 		}
 		v.fetched = now
 	}

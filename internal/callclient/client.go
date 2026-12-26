@@ -162,9 +162,10 @@ func (c *client) WaitIdle(ctx context.Context) error {
 func (c *client) dial(ctx context.Context) (*websocket.Conn, error) {
 	hdr := http.Header{}
 	hdr.Set("Authorization", "Bearer "+c.opt.Token.Reveal())
-	conn, _, err := websocket.Dial(ctx, c.opt.URL, &websocket.DialOptions{
-		Subprotocols: []string{subprotocol}, HTTPHeader: hdr, CompressionMode: websocket.CompressionDisabled,
-	})
+	conn, _, err := websocket.Dial( //nolint:bodyclose // the library closes the upgrade response body
+		ctx, c.opt.URL, &websocket.DialOptions{
+			Subprotocols: []string{subprotocol}, HTTPHeader: hdr, CompressionMode: websocket.CompressionDisabled,
+		})
 	if err != nil {
 		return nil, redactToken(err, c.opt.Token)
 	}
