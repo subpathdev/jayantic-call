@@ -1,11 +1,14 @@
-# Tests and lints every PR and every push to main. Pushing a tag v* also publishes the image and the chart.
+# Tests and lints every PR and push to main. A push to main also releases: svu works out the next
+# version from the conventional commits since the last tag, and if there is one, the image and
+# the Helm chart are published and the tag and release created.
+# feat: is a minor bump, fix: a patch, and docs:, ci:, chore: and the like don't release. While
+# the version is 0.x, a breaking change is a minor bump too (.svu.yml).
 name: ci
 
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
 
 permissions:
   contents: read
@@ -75,43 +78,65 @@ jobs:
           context: .
           push: false
 
-  # A tag v1.2.3 publishes ghcr.io/subpathdev/jayantic-call:1.2.3 and the chart in
-  # oci://ghcr.io/subpathdev/charts. The image goes first: if it fails, nothing else is published.
+  # The image goes first: if it fails there is no tag, and the next push retries.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     needs: [test, lint, secrets, chart, dashboard]
     runs-on: ubuntu-latest
+    # Two quick merges must not work out the same version.
+    concurrency: release
     permissions:
       contents: write
       packages: write
     steps:
       - uses: actions/checkout@v7
-      - id: v
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        with:
+          # svu needs the commits and tags since the last release.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Work out the next version
+        id: next
+        run: |
+          go install github.com/caarlos0/svu/v3@v3.4.1
+          tag="$("$(go env GOPATH)/bin/svu" next)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "Nothing to release, still at $tag."
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v4
+        if: steps.next.outputs.tag != ''
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v7
+        if: steps.next.outputs.tag != ''
         with:
           context: .
           push: true
-          tags: ghcr.io/subpathdev/jayantic-call:${{ steps.v.outputs.version }}
-          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: ghcr.io/subpathdev/jayantic-call:${{ steps.next.outputs.version }}
+          build-args: VERSION=${{ steps.next.outputs.version }}
           labels: org.opencontainers.image.source=https://github.com/subpathdev/jayantic-call
       - uses: azure/setup-helm@v5
+        if: steps.next.outputs.tag != ''
         with:
           version: v4.3.1
       - name: Publish the chart
+        if: steps.next.outputs.tag != ''
         env:
-          VERSION: ${{ steps.v.outputs.version }}
+          VERSION: ${{ steps.next.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           helm package charts/jayantic-call --version "$VERSION" --app-version "$VERSION"
           helm push "jayantic-call-$VERSION.tgz" oci://ghcr.io/subpathdev/charts
       - name: Create the release
+        if: steps.next.outputs.tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          TAG: ${{ steps.next.outputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --generate-notes

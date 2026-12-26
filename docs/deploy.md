@@ -8,6 +8,10 @@ Three artifacts, none applied anywhere from this repo:
 | `charts/jayantic-call/` | Helm chart: Deployment (one replica, `Recreate`), Service (call port only), optional NetworkPolicy and PodMonitor. |
 | `grafana/dashboards/jayantic-call.json` | Grafana dashboard (`dashboard.grafana.app/v1`, UID `jayantic-call`), synced by Grafana Git Sync from this repository. |
 
+## Releases
+
+Every push to `main` can release: `svu` reads the conventional commits since the last tag (`feat:` minor, `fix:` patch; `docs:`, `ci:`, `chore:` release nothing; `v0: true` in `.svu.yml` keeps breaking changes at minor while the version is 0.x). A new version publishes `ghcr.io/subpathdev/jayantic-call:<version>` and the chart `oci://ghcr.io/subpathdev/charts/jayantic-call`, creates the tag and the GitHub release. Make the two ghcr packages public once, after the first release.
+
 ## Image
 
 Two ports: **8080** is the WebSocket (`/voice/v1/call`, `/v1/call`), **9090** is the admin port (`/metrics`, `/healthz`, `/readyz`). The image has no shell, so probes are HTTP probes.
