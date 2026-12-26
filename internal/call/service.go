@@ -198,7 +198,7 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 	old := s.bySubject[subject]
 	if old == nil && len(s.calls) >= s.set.MaxCalls {
 		s.mu.Unlock()
-		return nil, errors.New("call: too many calls")
+		return nil, ErrBusy
 	}
 	s.mu.Unlock()
 	if old != nil {

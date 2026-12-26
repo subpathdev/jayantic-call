@@ -243,6 +243,8 @@ var (
 	ErrSessionNotFound = errors.New("call: session not found")
 	// ErrCallEnded means the call is over.
 	ErrCallEnded = errors.New("call: ended")
+	// ErrBusy means the service holds as many calls as it allows.
+	ErrBusy = errors.New("call: too many calls")
 )
 
 // TokenValidator checks a token and says whose it is. Implementations return an error that wraps

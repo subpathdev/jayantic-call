@@ -183,7 +183,7 @@ func (c *connection) run(parent context.Context) {
 			code, text = CloseSessionUnknown, "session_not_found"
 		case errors.Is(err, call.ErrCallEnded):
 			code, text = CloseGoingAway, "shutting_down"
-		case strings.Contains(err.Error(), "too many"):
+		case errors.Is(err, call.ErrBusy):
 			code, text = CloseBusy, "busy"
 		}
 		c.log.Info("call refused", "reason", text)
