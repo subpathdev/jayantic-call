@@ -32,6 +32,13 @@ type Settings struct {
 	Lookahead    int
 	InputRate    int
 	MaxUtterance time.Duration
+
+	// ToolPrompt is added to the system prompt of a person who has tools. ToolTimeout bounds one tool
+	// call (default 15 s); ConfirmTimeout is how long a read-back waits for an answer (default 30 s);
+	// MaxToolRounds bounds the model's tool rounds in one turn (default 4).
+	ToolPrompt                  string
+	ToolTimeout, ConfirmTimeout time.Duration
+	MaxToolRounds               int
 }
 
 func (s Settings) withDefaults() Settings {
@@ -63,6 +70,7 @@ type Deps struct {
 	Validator   TokenValidator
 	Access      Access
 	Tools       ToolRunner // optional; NoTools by default
+	ToolChat    ToolChat   // optional: the model with tools; without it calls have no tools
 	Warmer      Warmer     // optional: runs when a new call starts
 	Clock       Clock
 	Observer    Observer
@@ -237,9 +245,11 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 		Call: id, Subject: subject, Lang: req.Lang, Voice: req.Voice,
 		SystemPrompt: s.set.SystemPrompt, MaxHistory: s.set.MaxHistory, Chunker: s.set.Chunker,
 		Lookahead: s.set.Lookahead, InputRate: s.set.InputRate, MaxUtterance: s.set.MaxUtterance,
+		ToolPrompt: s.set.ToolPrompt, ToolTimeout: s.set.ToolTimeout, ConfirmTimeout: s.set.ConfirmTimeout, MaxToolRounds: s.set.MaxToolRounds,
 	}, SessionDeps{
 		Transcriber: s.d.Transcriber, Chat: s.d.Chat, Synthesizer: s.d.Synthesizer, Output: c.out,
 		Clock: s.d.Clock, Observer: callObserver{c: c}, Metrics: s.d.Metrics,
+		Tools: s.d.Tools, ToolChat: s.d.ToolChat,
 	})
 	if err != nil {
 		return nil, err
@@ -702,6 +712,12 @@ func (o *switchOutput) Played(t TurnID) time.Duration {
 func (o *switchOutput) TurnDone(t TurnID) {
 	if c := o.current(); c != nil {
 		c.TurnDone(t)
+	}
+}
+
+func (o *switchOutput) ToolEvent(t TurnID, ev ToolEvent) {
+	if c := o.current(); c != nil {
+		c.ToolEvent(t, ev)
 	}
 }
 

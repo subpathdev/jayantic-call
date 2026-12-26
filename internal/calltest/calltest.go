@@ -256,6 +256,9 @@ func (o *Out) TurnDone(t call.TurnID) { o.rec("done %s", t) }
 // TurnCancelled implements call.Output.
 func (o *Out) TurnCancelled(t call.TurnID) { o.rec("cancelled %s", t) }
 
+// ToolEvent records "tool <name> <phase>".
+func (o *Out) ToolEvent(_ call.TurnID, ev call.ToolEvent) { o.rec("tool %s %s", ev.Tool, ev.Phase) }
+
 // TokenExpiring implements call.Output.
 func (o *Out) TokenExpiring(in time.Duration) { o.rec("token-expiring %s", in) }
 
@@ -353,12 +356,16 @@ type Metrics struct {
 	Renewals                                    map[bool]int
 	Rejected                                    map[call.RejectReason]int
 	BackendErrors                               map[[2]string]int
+	// ToolCalls counts "<tool> <outcome>"; Confirmations counts the result.
+	ToolCalls     map[string]int
+	Confirmations map[call.ConfirmResult]int
 }
 
 // NewMetrics returns an empty recorder.
 func NewMetrics() *Metrics {
 	return &Metrics{Ended: map[call.EndReason]int{}, Stages: map[call.Stage][]time.Duration{}, Renewals: map[bool]int{},
-		Rejected: map[call.RejectReason]int{}, BackendErrors: map[[2]string]int{}}
+		Rejected: map[call.RejectReason]int{}, BackendErrors: map[[2]string]int{},
+		ToolCalls: map[string]int{}, Confirmations: map[call.ConfirmResult]int{}}
 }
 
 func (m *Metrics) with(f func()) { m.mu.Lock(); defer m.mu.Unlock(); f() }
@@ -403,3 +410,11 @@ func (m *Metrics) UpgradeRejected(r call.RejectReason) { m.with(func() { m.Rejec
 func (m *Metrics) BackendError(b call.Backend, k call.ErrorKind) {
 	m.with(func() { m.BackendErrors[[2]string{b.String(), k.String()}]++ })
 }
+
+// ToolCall implements call.Metrics.
+func (m *Metrics) ToolCall(tool call.ToolName, o call.ToolOutcome, _ time.Duration) {
+	m.with(func() { m.ToolCalls[tool.String()+" "+o.String()]++ })
+}
+
+// Confirmation implements call.Metrics.
+func (m *Metrics) Confirmation(r call.ConfirmResult) { m.with(func() { m.Confirmations[r]++ }) }

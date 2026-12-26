@@ -65,6 +65,8 @@ type Output interface {
 	TurnDone(TurnID)
 	// TurnCancelled says an unfinished answer was stopped.
 	TurnCancelled(TurnID)
+	// ToolEvent tells the client what a tool call is doing. It never carries arguments or results.
+	ToolEvent(TurnID, ToolEvent)
 	TokenExpiring(in time.Duration)
 	Failure(Failure)
 	// Bye says the service ends the call.
@@ -167,6 +169,8 @@ const (
 	MarkCallEnd                           // call ended (Detail: reason)
 	MarkDetached                          // connection lost, call kept for resume
 	MarkWarmed                            // backends warmed up (Detail: how long it took)
+	MarkTool                              // a tool call finished (Detail: "tool=<name> outcome=<outcome>"; never arguments or results)
+	MarkConfirm                           // a confirmation was decided (Detail: "tool=<name> result=<result>")
 )
 
 // Mark is one timeline entry. Detail never holds what was said.
@@ -268,37 +272,4 @@ type TokenValidator interface {
 // an error that wraps ErrForbidden to refuse.
 type Access interface {
 	Authorize(ctx context.Context, subject Subject) error
-}
-
-// Tool describes a function the model may call. Tools are not part of v1; the port exists so that
-// ADR-0032's trusted-service calls plug in without changing the session.
-type Tool struct {
-	Name        string
-	Description string
-	// Write marks a tool with side effects, which needs a spoken yes first.
-	Write bool
-}
-
-// ToolCall is one request of the model to run a tool.
-type ToolCall struct {
-	Tool      string
-	Arguments []byte
-}
-
-// ToolRunner lists and runs the tools a person may use. The implementation checks the per-person
-// allow-list and sends the subject as the X-Authenticated-Subject header (ADR-0032). v1 only has
-// NoTools.
-type ToolRunner interface {
-	Tools(ctx context.Context, subject Subject) ([]Tool, error)
-	Run(ctx context.Context, subject Subject, call ToolCall) (result string, err error)
-}
-
-// NoTools is the ToolRunner of v1: nothing to offer, nothing to run.
-func NoTools() ToolRunner { return noTools{} }
-
-type noTools struct{}
-
-func (noTools) Tools(context.Context, Subject) ([]Tool, error) { return nil, nil }
-func (noTools) Run(context.Context, Subject, ToolCall) (string, error) {
-	return "", errors.New("call: tools are not enabled")
 }

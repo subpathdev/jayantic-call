@@ -119,6 +119,10 @@ func (o *output) State(s call.State) {
 	o.send(stateMsg{Type: "state", State: s.String()})
 }
 
+func (o *output) ToolEvent(t call.TurnID, ev call.ToolEvent) {
+	o.send(toolMsg{Type: "tool", TurnID: t.Seq(), Name: ev.Tool.String(), Phase: ev.Phase.String(), ExpiresS: int(ev.ExpiresIn.Seconds())})
+}
+
 func (o *output) Transcript(t call.TurnID, text string) {
 	o.send(transcriptMsg{Type: "transcript.final", TurnID: t.Seq(), Text: text})
 }

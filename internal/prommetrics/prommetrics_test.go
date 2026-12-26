@@ -106,10 +106,39 @@ func TestLabelNamesStayBounded(t *testing.T) {
 	r.CallEnded(call.EndBye, time.Second)
 	body := scrape(t, r)
 	allowed := map[string]bool{"reason": true, "stage": true, "result": true, "backend": true, "kind": true, "le": true,
-		"quantile": true, "version": true, "goversion": true, "name": true, "slice": true, "class": true}
+		"tool": true, "outcome": true, "quantile": true, "version": true, "goversion": true, "name": true, "slice": true, "class": true}
 	for _, m := range regexp.MustCompile(`([a-z_]+)="`).FindAllStringSubmatch(body, -1) {
 		if !allowed[m[1]] {
 			t.Errorf("unexpected label name %q", m[1])
 		}
+	}
+}
+
+func TestToolAndConfirmationMetrics(t *testing.T) {
+	add, _ := call.ParseToolName("add_items")
+	r := prommetrics.New(prommetrics.WithTools(add))
+	r.ToolCall(add, call.ToolOK, 120*time.Millisecond)
+	r.ToolCall(add, call.ToolCancelled, 0)
+	odd, _ := call.ParseToolName("invented_by_the_model")
+	r.ToolCall(odd, call.ToolDenied, 0)
+	r.Confirmation(call.ConfirmYes)
+
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`jayantic_call_tool_calls_total{outcome="ok",tool="add_items"} 1`,
+		`jayantic_call_tool_calls_total{outcome="cancelled",tool="add_items"} 1`,
+		`jayantic_call_tool_calls_total{outcome="denied",tool="other"} 1`,
+		`jayantic_call_tool_seconds_count{tool="add_items"} 1`, // the cancelled call has no duration
+		`jayantic_call_confirmations_total{result="yes"} 1`,
+		`jayantic_call_confirmations_total{result="timeout"} 0`, // series start at zero
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(body, "invented_by_the_model") {
+		t.Error("a name the model made up became a label")
 	}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,5 +56,68 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if c.TTSURL != "http://tts:2" || c.Call.IdleCheck >= 0 || len(c.AllowSubjects) != 3 || c.Call.MaxCall != 90*time.Second || c.DevKeyFile != "/k" {
 		t.Errorf("%+v", c)
+	}
+}
+
+func TestParseToolRules(t *testing.T) {
+	rules, err := ParseToolRules("jan=shopping, list_items\n# a comment\n\npartner = list_items,add_items # trailing\nx=*;y=shopping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range rules {
+		got[r.Subject.String()] = strings.Join(r.Grants, "+")
+	}
+	want := map[string]string{"jan": "shopping+list_items", "partner": "list_items+add_items", "x": "*", "y": "shopping"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %q, want %q", k, got[k], v)
+		}
+	}
+	for _, bad := range []string{"jan", "jan=", "=shopping", "a b=shopping", "jan=,,"} {
+		if _, err := ParseToolRules(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if rules, err := ParseToolRules(""); err != nil || len(rules) != 0 {
+		t.Errorf("empty: %v %v", rules, err)
+	}
+}
+
+func TestToolsAreOffByDefault(t *testing.T) {
+	c, err := Load(env(map[string]string{"CALL_BACKEND_URL": "http://x"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Tools.ShoppingURL != "" || len(c.Tools.Allow) != 0 || c.Tools.AllowFile != "" {
+		t.Errorf("tools: %+v", c.Tools)
+	}
+	if c.Call.ToolTimeout != 15*time.Second || c.Call.ConfirmTimeout != 30*time.Second || c.Call.MaxToolRounds != 4 || c.Call.ToolPrompt == "" {
+		t.Errorf("tool settings: %+v", c.Call)
+	}
+}
+
+func TestToolsFromTheEnvironment(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"CALL_BACKEND_URL": "http://x", "CALL_TOOLS_SHOPPING_URL": "https://mcp.home.example/shopping/mcp",
+		"CALL_TOOLS_SHOPPING_KEY_FILE": "/k", "CALL_TOOLS_ALLOW": "jan=shopping", "CALL_CONFIRM_TIMEOUT": "10s",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Tools.ShoppingURL == "" || c.Tools.ShoppingKeyFile != "/k" || len(c.Tools.Allow) != 1 || c.Call.ConfirmTimeout != 10*time.Second {
+		t.Errorf("%+v %+v", c.Tools, c.Call)
+	}
+	for _, bad := range []map[string]string{
+		{"CALL_TOOLS_SHOPPING_URL": "ftp://x"},
+		{"CALL_TOOLS_ALLOW": "jan"},
+	} {
+		bad["CALL_BACKEND_URL"] = "http://x"
+		if _, err := Load(env(bad)); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
 	}
 }

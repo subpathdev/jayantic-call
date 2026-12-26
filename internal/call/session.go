@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +31,14 @@ type SessionConfig struct {
 	MaxUtterance time.Duration
 	// MinUtterance drops an utterance shorter than this without asking the model (0 means 200 ms).
 	MinUtterance time.Duration
+
+	// ToolPrompt is added to the system prompt for a person who has tools.
+	ToolPrompt string
+	// ToolTimeout bounds one tool call (0 means 15 s); ConfirmTimeout is how long a read-back waits
+	// for the user's answer before it counts as no (0 means 30 s); MaxToolRounds is how many times
+	// the model may call tools within one turn (0 means 4).
+	ToolTimeout, ConfirmTimeout time.Duration
+	MaxToolRounds               int
 }
 
 // SessionDeps are the ports a Session needs.
@@ -42,6 +50,9 @@ type SessionDeps struct {
 	Clock       Clock
 	Observer    Observer
 	Metrics     Metrics // optional
+	// Tools and ToolChat give the model tools; both are optional. Without them a call is chat only.
+	Tools    ToolRunner
+	ToolChat ToolChat
 }
 
 // Session is one call's state machine and its use cases. All methods that come from the client
@@ -103,6 +114,18 @@ func NewSession(cfg SessionConfig, d SessionDeps) (Session, error) {
 	if cfg.MinUtterance <= 0 {
 		cfg.MinUtterance = 200 * time.Millisecond
 	}
+	if cfg.ToolTimeout <= 0 {
+		cfg.ToolTimeout = 15 * time.Second
+	}
+	if cfg.ConfirmTimeout <= 0 {
+		cfg.ConfirmTimeout = 30 * time.Second
+	}
+	if cfg.MaxToolRounds <= 0 {
+		cfg.MaxToolRounds = 4
+	}
+	if d.Tools == nil {
+		d.Tools = NoTools()
+	}
 	s := &session{cfg: cfg, d: d, state: Idle}
 	s.mu.Lock()
 	s.transition(TurnID{}, Listening)
@@ -120,8 +143,11 @@ type session struct {
 	hist   []Message
 	turn   *turn
 	recent *finished
-	buf    []byte // utterance while Hearing
-	last   uint32
+	// pending is the write call that waits for the user's yes (state Confirming, or Hearing the
+	// answer to it).
+	pending *pending
+	buf     []byte // utterance while Hearing
+	last    uint32
 }
 
 // finished remembers the last completed answer so a late interrupt can correct the history.
@@ -142,6 +168,10 @@ type turn struct {
 
 	mu    sync.Mutex
 	clips []spoken
+	ask   *pending // the confirmation this turn asks for or answers, until it is decided or handed over
+
+	// askSent is set once the read-back (the sentence marked ask) was sent to the client.
+	askSent atomic.Bool
 
 	firstAudio sync.Once
 	firstSynth sync.Once
@@ -161,6 +191,7 @@ func (t *turn) spokenClips() []spoken {
 
 type item struct {
 	idx   int
+	ask   bool
 	text  string
 	ready chan struct{}
 	clip  PCM
@@ -234,6 +265,13 @@ func (s *session) SpeechStarted() {
 		s.buf = s.buf[:0]
 		s.transition(TurnID{}, Hearing)
 		s.mu.Unlock()
+	case Confirming:
+		// The user answers the read-back (the question was sent completely). The wait's timer stops
+		// until the utterance is decided.
+		s.disarmConfirm(s.pending)
+		s.buf = s.buf[:0]
+		s.transition(s.pending.turn, Hearing)
+		s.mu.Unlock()
 	case Thinking, Speaking:
 		t := s.turn
 		s.turn = nil
@@ -262,10 +300,37 @@ func (s *session) Interrupt(id TurnID, played time.Duration) {
 		return
 	}
 	defer s.mu.Unlock()
+	if p := s.pending; p != nil && p.turn == id && !s.heardQuestion(id, played) {
+		// The user cut the question off: that is a no. The history keeps what was heard of it.
+		inConfirming := s.state == Confirming
+		s.dropPending(ConfirmInterrupted)
+		if inConfirming {
+			s.transition(id, Listening)
+		}
+	}
 	if r := s.recent; r != nil && r.id == id {
 		s.recent = nil
 		s.amendLast(r, played)
 	}
+}
+
+// confirmGrace is how much of a read-back's end may be missing from what the client says it played
+// before the user counts as having cut the question off: the pacing sends up to 400 ms ahead, so a
+// user who answers right after the question may still have its last words queued.
+const confirmGrace = 400 * time.Millisecond
+
+// heardQuestion reports whether played covers the read-back of turn id (all but its last moment).
+// Callers hold s.mu.
+func (s *session) heardQuestion(id TurnID, played time.Duration) bool {
+	r := s.recent
+	if r == nil || r.id != id {
+		return false
+	}
+	var total time.Duration
+	for _, c := range r.clips {
+		total += c.dur
+	}
+	return played+confirmGrace >= total
 }
 
 // amendLast cuts the last assistant message down to what was played. Callers hold s.mu.
@@ -298,6 +363,7 @@ func (s *session) cancelTurn(t *turn, played *time.Duration) {
 	}
 	t.cancel()
 	<-t.done
+	s.cancelAsk(t)
 	s.markNow(t.id, MarkCancelDone, "")
 	s.d.Output.TurnCancelled(t.id)
 
@@ -313,7 +379,28 @@ func (s *session) SpeechCancelled() {
 	defer s.mu.Unlock()
 	if s.state == Hearing {
 		s.buf = s.buf[:0]
-		s.transition(TurnID{}, Listening)
+		s.backFromHearing()
+	}
+}
+
+// backFromHearing ends an utterance that did not count: back to waiting for the answer if one is
+// pending, otherwise to Listening. Callers hold s.mu.
+func (s *session) backFromHearing() {
+	if p := s.pending; p != nil {
+		s.transition(p.turn, Confirming)
+		s.armConfirm(p)
+		return
+	}
+	s.transition(TurnID{}, Listening)
+}
+
+// cancelAsk accounts for a confirmation that a cancelled turn was asking for or answering.
+func (s *session) cancelAsk(t *turn) {
+	if p := t.pendingAsk(); p != nil {
+		t.setAsk(nil)
+		s.mu.Lock()
+		s.confirmDone(t.id, p, ConfirmInterrupted)
+		s.mu.Unlock()
 	}
 }
 
@@ -327,11 +414,17 @@ func (s *session) SpeechEnded(voiceEnd time.Time) {
 	s.buf = nil
 	utt, err := NewPCM(s.cfg.InputRate, data[:len(data)&^1])
 	if err != nil || utt.Duration() < s.cfg.MinUtterance {
-		s.transition(TurnID{}, Listening)
+		s.backFromHearing()
 		return
 	}
 	t := s.newTurn("")
 	s.transition(t.id, Thinking)
+	if p := s.pending; p != nil {
+		s.pending = nil
+		t.ask = p
+		go s.runConfirm(t, utt, voiceEnd, p)
+		return
+	}
 	go s.run(t, utt, voiceEnd)
 }
 
@@ -364,6 +457,7 @@ func (s *session) Suspend() {
 	t := s.turn
 	s.turn = nil
 	s.buf = nil
+	s.dropPending(ConfirmInterrupted)
 	s.transition(TurnID{}, Reconnecting)
 	s.mu.Unlock()
 	if t != nil {
@@ -402,6 +496,7 @@ func (s *session) Close() {
 	t := s.turn
 	s.turn = nil
 	s.buf = nil
+	s.dropPending(ConfirmInterrupted)
 	if s.state != Idle {
 		s.transition(TurnID{}, Idle)
 	}
@@ -409,6 +504,7 @@ func (s *session) Close() {
 	if t != nil {
 		t.cancel()
 		<-t.done
+		s.cancelAsk(t)
 	}
 }
 
@@ -423,26 +519,7 @@ func (s *session) keepHeard(id TurnID, heard []string) {
 }
 
 // finish ends a turn that ran to the end (nobody interrupted it).
-func (s *session) finish(t *turn) {
-	clips := t.spokenClips()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.turn != t {
-		return
-	}
-	s.turn = nil
-	if t.announce == "" {
-		texts := make([]string, len(clips))
-		for i, c := range clips {
-			texts[i] = c.text
-		}
-		s.keepHeard(t.id, texts)
-		if len(texts) > 0 {
-			s.recent = &finished{id: t.id, clips: clips, text: strings.Join(texts, " ")}
-		}
-	}
-	s.transition(t.id, Listening)
-}
+func (s *session) finish(t *turn) { s.finishTurn(t, nil) }
 
 func (s *session) fail(t *turn, kind FailureKind, backend Backend, stage string, err error) {
 	s.d.Metrics.BackendError(backend, classify(err))
@@ -450,125 +527,11 @@ func (s *session) fail(t *turn, kind FailureKind, backend Backend, stage string,
 	s.d.Output.Failure(Failure{Kind: kind, Message: stage + " failed"})
 }
 
-func (s *session) run(t *turn, utterance PCM, voiceEnd time.Time) {
-	defer close(t.done)
-	defer t.wg.Wait()
-
-	if t.announce != "" {
-		s.speakAnnouncement(t)
-		return
-	}
-	s.mark(t.id, MarkSpeechEnd, voiceEnd, "")
-	s.markNow(t.id, MarkEndpoint, "")
-
-	text, err := s.d.Transcriber.Transcribe(t.ctx, utterance, s.cfg.Lang)
-	if t.ctx.Err() != nil {
-		return
-	}
-	text = trimText(text)
-	if err != nil || text == "" {
-		if err != nil {
-			s.fail(t, FailSpeechToText, BackendSTT, "stt", err)
-		}
-		s.finish(t)
-		return
-	}
-	s.markNow(t.id, MarkTranscript, "")
-	s.d.Output.Transcript(t.id, text)
-
-	s.mu.Lock()
-	if s.turn != t {
-		s.mu.Unlock()
-		return
-	}
-	s.hist = trimHistory(append(s.hist, Message{Role: RoleUser, Text: text}), s.cfg.MaxHistory)
-	msgs := make([]Message, 0, len(s.hist)+1)
-	if s.cfg.SystemPrompt != "" {
-		msgs = append(msgs, Message{Role: RoleSystem, Text: s.cfg.SystemPrompt})
-	}
-	msgs = append(msgs, s.hist...)
-	s.mu.Unlock()
-
-	stream, err := s.d.Chat.Stream(t.ctx, msgs)
-	if err != nil {
-		if t.ctx.Err() == nil {
-			s.fail(t, FailModel, BackendLLM, "chat", err)
-			s.finish(t)
-		}
-		return
-	}
-	defer stream.Close()
-
-	lookahead := s.cfg.Lookahead
-	if lookahead <= 0 {
-		lookahead = 2
-	}
-	queue := make(chan *item, lookahead)
-	sendDone := make(chan struct{})
-	go func() {
-		defer close(sendDone)
-		s.send(t, queue)
-	}()
-
-	chunker := NewChunker(s.cfg.Chunker)
-	idx := 0
-	emit := func(sentences []string) {
-		for _, sent := range sentences {
-			s.enqueue(t, queue, idx, sent)
-			idx++
-		}
-	}
-	first := true
-	for {
-		piece, err := stream.Next()
-		if first && piece != "" {
-			first = false
-			s.markNow(t.id, MarkFirstToken, "")
-		}
-		emit(chunker.Push(piece))
-		if err != nil {
-			if !errors.Is(err, io.EOF) && t.ctx.Err() == nil {
-				s.fail(t, FailModel, BackendLLM, "chat stream", err)
-			}
-			break
-		}
-	}
-	if t.ctx.Err() == nil {
-		emit(chunker.Flush())
-	}
-	close(queue)
-	<-sendDone
-	if t.ctx.Err() != nil {
-		return
-	}
-	s.markNow(t.id, MarkTurnDone, "")
-	s.d.Output.TurnDone(t.id)
-	s.finish(t)
-}
-
-func (s *session) speakAnnouncement(t *turn) {
-	queue := make(chan *item, 1)
-	sendDone := make(chan struct{})
-	go func() {
-		defer close(sendDone)
-		s.send(t, queue)
-	}()
-	s.enqueue(t, queue, 0, t.announce)
-	close(queue)
-	<-sendDone
-	if t.ctx.Err() != nil {
-		return
-	}
-	s.markNow(t.id, MarkAnnounced, "")
-	s.d.Output.TurnDone(t.id)
-	s.finish(t)
-}
-
 // enqueue starts speaking a sentence in the background and queues it in order.
-func (s *session) enqueue(t *turn, queue chan<- *item, idx int, text string) {
+func (s *session) enqueue(t *turn, queue chan<- *item, idx int, text string, ask bool) {
 	s.markNow(t.id, MarkSentence, "")
 	s.d.Output.ReplyText(t.id, idx, text)
-	it := &item{idx: idx, text: text, ready: make(chan struct{})}
+	it := &item{idx: idx, ask: ask, text: text, ready: make(chan struct{})}
 	// Queue first, synthesise after: while the queue is full the sentence waits here, so at most
 	// the lookahead (plus the one being sent) is ever synthesised and a barge-in wastes little.
 	select {
@@ -612,6 +575,9 @@ func (s *session) send(t *turn, queue <-chan *item) {
 				s.markNow(t.id, MarkError, "output: "+err.Error())
 			}
 			return
+		}
+		if it.ask {
+			t.askSent.Store(true)
 		}
 	}
 }

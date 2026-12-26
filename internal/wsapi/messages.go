@@ -215,3 +215,12 @@ type byeMsg struct {
 type simpleMsg struct {
 	Type string `json:"type"`
 }
+
+// toolMsg tells the client what a tool call does. It never holds arguments or results.
+type toolMsg struct {
+	Type     string `json:"type"`
+	TurnID   uint32 `json:"turn_id"`
+	Name     string `json:"name"`
+	Phase    string `json:"phase"`
+	ExpiresS int    `json:"expires_s,omitempty"`
+}
