@@ -22,7 +22,7 @@ CALL_DEV_KEY_FILE=~/.config/agentgateway/jayantic-android.key \
 CALL_ADDR=127.0.0.1:8080 ./bin/call
 ```
 
-All settings are environment variables (container friendly); the process shuts down gracefully on SIGTERM (it tells every client with `bye` and close `1001`, then drains). The call port serves only the WebSocket; `GET /metrics` (Prometheus text format), `GET /healthz` and `GET /readyz` are on a separate admin port (`CALL_ADMIN_ADDR`) that the gateway route never reaches. The metrics are listed in [docs/metrics.md](docs/metrics.md).
+All settings are environment variables (container friendly); the process shuts down gracefully on SIGTERM (it tells every client with `bye` and close `1001`, then drains). The call port serves only the WebSocket; `GET /metrics` (Prometheus text format), `GET /healthz` and `GET /readyz` are on a separate admin port (`CALL_ADMIN_ADDR`) that the gateway route never reaches. The metrics are listed in [docs/metrics.md](docs/metrics.md). Image, Helm chart and Grafana dashboard: [docs/deploy.md](docs/deploy.md).
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
@@ -89,6 +89,7 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 | `internal/callclient`, `internal/vad` | The test client's logic (protocol client, sources, speaker, report) and the energy endpointer. |
 | `internal/calltest` | Fakes of the ports for tests (clock, STT, LLM, TTS, output, validator). |
 | `cmd/call`, `cmd/call-client` | Thin `main`s: an `app` struct holds the parts. |
+| `Dockerfile`, `charts/jayantic-call`, `grafana/dashboards/` | Image, Helm chart and Grafana dashboard ([docs/deploy.md](docs/deploy.md)). |
 
 Kept on purpose (Jan's Go conventions): `State`, `Role`, `EndReason`, `FailureKind` and `MarkKind` are small closed enums; `Settings`, `SessionConfig`, `OpenRequest`, `Clip`, `Mark`, `Failure`, `Tool`, `ToolCall`, `config.Config`, `jwtauth.Config`, `wsapi.Options` and `callclient.Options` are plain settings or data structs without a rule; sentinel errors (`ErrUnauthorized`, `ErrForbidden`, `ErrSessionNotFound`, `ErrCallEnded`) are matched with `errors.Is`. Values with a rule are opaque structs made by `Parse…`/`New…`.
 

@@ -1,0 +1,83 @@
+image:
+  repository: ghcr.io/subpathdev/jayantic-call
+  # Default: the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Settings, passed as CALL_* environment variables (README: Configuration). Empty means the
+# service's own default.
+config:
+  # Required unless sttURL, ttsURL and llmURL are all set: one base URL for the three backends
+  # (speech-to-text, model, text-to-speech), e.g. https://ollama.home.subpath.de.
+  backendURL: ""
+  sttURL: ""
+  ttsURL: ""
+  llmURL: ""
+  sttModel: ""
+  chatModel: ""
+  # Pocket ID. The defaults are https://id.subpath.de and https://mcp.subpath.de/voice.
+  authIssuer: ""
+  authAudience: ""
+  authJWKSURL: ""
+  # Comma-separated subjects that may call; empty admits every valid token.
+  allowSubjects: ""
+  # Go durations, e.g. 30m
+  maxDuration: ""
+  resumeWindow: ""
+  # on (default) or off: touch the backends when a call starts
+  warmup: ""
+  logLevel: info
+  # How long a stop waits for calls to say goodbye; keep it below terminationGracePeriodSeconds.
+  shutdownGrace: 20s
+
+# Any other CALL_* variable: name: value
+env: {}
+
+# The API key the three backends expect, read from a Secret that exists already (the chart never
+# holds a key). Leave existingSecret empty if the backends need none.
+backendKey:
+  existingSecret: ""
+  key: key
+# Switches the development validator on: the key in this Secret is accepted as a token. Off in
+# production; the service logs a warning when it is on.
+devKey:
+  existingSecret: ""
+  key: key
+
+service:
+  # The WebSocket port. The admin port (metrics and health) is not part of the Service.
+  port: 8080
+adminPort: 9090
+
+# Calls live in memory, and a resume must reach the pod that holds the call: one replica.
+terminationGracePeriodSeconds: 30
+
+# Restrict who may call the pod and where it may connect.
+networkPolicy:
+  enabled: false
+  # Peers allowed to open the WebSocket (port 8080), e.g. the home Gateway's proxy:
+  from: []
+  # Peers allowed to scrape /metrics (admin port), e.g. Prometheus:
+  metricsFrom: []
+  # Egress peers and ports for the backends and for Pocket ID's JWKS. DNS is always allowed.
+  backend:
+    to: []
+    ports: []
+  idp:
+    to: []
+    ports:
+      - port: 443
+        protocol: TCP
+
+# Scrapes /metrics on the admin port. A PodMonitor, so the Service has no admin port.
+podMonitor:
+  enabled: false
+  labels: {}
+  interval: 30s
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

@@ -1,0 +1,9 @@
+apiVersion: v2
+name: jayantic-call
+description: "Real-time voice call service for Jayantic: one WebSocket per call, with speech-to-text, model and text-to-speech behind it."
+type: application
+# Both are set from the release version when CI packages the chart.
+version: 0.0.0
+appVersion: 0.0.0
+sources:
+  - https://github.com/subpathdev/jayantic-call
