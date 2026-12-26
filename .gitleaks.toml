@@ -1,0 +1,9 @@
+# The default rules, plus: the RFC 6455 sample handshake key used by the WebSocket tests is not a secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "WebSocket handshake test key"
+regexTarget = "line"
+regexes = ['''Sec-WebSocket-Key''']
+paths = ['''internal/wsapi/wsapi_test\.go''']
