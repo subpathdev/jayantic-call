@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,18 +13,29 @@ import (
 )
 
 type svcRig struct {
-	svc   call.Service
-	clk   *calltest.Clock
-	val   *calltest.Validator
-	stt   *calltest.STT
-	marks *calltest.Marks
+	warmer *countingWarmer
+	svc    call.Service
+	clk    *calltest.Clock
+	val    *calltest.Validator
+	stt    *calltest.STT
+	marks  *calltest.Marks
 }
 
 func newSvc(t *testing.T, set call.Settings, deny calltest.Deny) *svcRig {
 	t.Helper()
+	return newSvcWith(t, set, deny, nil)
+}
+
+func newSvcWith(t *testing.T, set call.Settings, deny calltest.Deny, w *countingWarmer) *svcRig {
+	t.Helper()
 	r := &svcRig{clk: calltest.NewClock(), val: calltest.NewValidator(), stt: &calltest.STT{Text: "Hallo"}, marks: &calltest.Marks{}}
 	set.Chunker = call.ChunkerOptions{MinWords: 3}
+	var warmer call.Warmer
+	if w != nil {
+		warmer, r.warmer = w, w
+	}
 	svc, err := call.NewService(set, call.Deps{
+		Warmer:      warmer,
 		Transcriber: r.stt, Chat: &calltest.LLM{Answer: twoSentences}, Synthesizer: &calltest.TTS{},
 		Validator: r.val, Access: deny, Clock: r.clk, Observer: r.marks,
 	})
@@ -365,4 +377,22 @@ func TestEndToEndTurnThroughTheService(t *testing.T) {
 		t.Errorf("last turn %v", c.LastTurn())
 	}
 	c.Interrupt(mustTurn(1), 500*time.Millisecond) // late interrupt reaches the session
+}
+
+type countingWarmer struct{ n atomic.Int32 }
+
+func (w *countingWarmer) Warm(context.Context, call.Language) error { w.n.Add(1); return nil }
+
+func TestNewCallWarmsTheBackendsOnce(t *testing.T) {
+	r := newSvcWith(t, call.Settings{}, nil, &countingWarmer{})
+	w := r.warmer
+	r.val.Add("t", "jan", r.clk.Now().Add(time.Hour))
+	c, _ := r.open(t, "t", "")
+	eventually(t, "warm-up", func() bool { return w.n.Load() == 1 && r.marks.Count(call.MarkWarmed) == 1 })
+	c.Detach()
+	r.open(t, "t", c.ID().String()) // a resume does not warm again
+	time.Sleep(30 * time.Millisecond)
+	if w.n.Load() != 1 {
+		t.Errorf("warm-up ran %d times", w.n.Load())
+	}
 }

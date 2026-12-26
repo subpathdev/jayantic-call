@@ -63,6 +63,7 @@ type Deps struct {
 	Validator   TokenValidator
 	Access      Access
 	Tools       ToolRunner // optional; NoTools by default
+	Warmer      Warmer     // optional: runs when a new call starts
 	Clock       Clock
 	Observer    Observer
 }
@@ -132,12 +133,16 @@ func NewService(set Settings, d Deps) (Service, error) {
 	if d.Tools == nil {
 		d.Tools = NoTools()
 	}
-	return &service{set: set.withDefaults(), d: d, calls: map[CallID]*callState{}, bySubject: map[Subject]*callState{}}, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	return &service{set: set.withDefaults(), d: d, ctx: ctx, stop: cancel,
+		calls: map[CallID]*callState{}, bySubject: map[Subject]*callState{}}, nil
 }
 
 type service struct {
-	set Settings
-	d   Deps
+	set  Settings
+	d    Deps
+	ctx  context.Context // cancelled by Shutdown; the warm-up runs under it
+	stop context.CancelFunc
 
 	mu        sync.Mutex
 	calls     map[CallID]*callState
@@ -166,6 +171,7 @@ func (s *service) Active() int {
 }
 
 func (s *service) Shutdown() {
+	s.stop()
 	s.mu.Lock()
 	s.closing = true
 	all := make([]*callState, 0, len(s.calls))
@@ -234,7 +240,22 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 	s.mu.Unlock()
 	c.mark(MarkCallStart, "new")
 	go c.watch()
+	if s.d.Warmer != nil {
+		go s.warm(c, req.Lang)
+	}
 	return c.attach(0), nil
+}
+
+// warm prepares the backends for a new call, in the background.
+func (s *service) warm(c *callState, lang Language) {
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	start := s.d.Clock.Now()
+	if err := s.d.Warmer.Warm(ctx, lang); err != nil {
+		c.mark(MarkError, "warm-up: "+err.Error())
+		return
+	}
+	c.mark(MarkWarmed, s.d.Clock.Now().Sub(start).Round(time.Millisecond).String())
 }
 
 func (s *service) resume(req OpenRequest) (Call, error) {

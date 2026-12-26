@@ -42,6 +42,8 @@ type Config struct {
 	Call call.Settings
 	// PacingLead is how far ahead of playback audio is sent to the client.
 	PacingLead time.Duration
+	// Warmup switches the warm-up of the backends at call start on (default) or off.
+	Warmup bool
 	// ShutdownGrace is how long a shutdown waits for connections to close.
 	ShutdownGrace time.Duration
 }
@@ -95,6 +97,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DevTokenTTL:    dur("CALL_DEV_TOKEN_TTL", 10*time.Minute),
 		PacingLead:     dur("CALL_PACING_LEAD", 400*time.Millisecond),
 		ShutdownGrace:  dur("CALL_SHUTDOWN_GRACE", 10*time.Second),
+		Warmup:         getenv("CALL_WARMUP") != "off",
 	}
 	base := getenv("CALL_BACKEND_URL")
 	c.STTURL = str("CALL_STT_URL", base)

@@ -28,6 +28,12 @@ type Synthesizer interface {
 	Synthesize(ctx context.Context, text string, lang Language, voice Voice) (PCM, error)
 }
 
+// Warmer prepares the backends for a call that just started (loads models, opens connections), so
+// that the first question does not pay for it. It is best effort: an error only shows in the logs.
+type Warmer interface {
+	Warm(ctx context.Context, lang Language) error
+}
+
 // Clock tells the time and waits; the domain never calls time.Now or time.After itself.
 type Clock interface {
 	Now() time.Time
@@ -160,6 +166,7 @@ const (
 	MarkCallStart                         // call opened (Detail: "new" or "resumed")
 	MarkCallEnd                           // call ended (Detail: reason)
 	MarkDetached                          // connection lost, call kept for resume
+	MarkWarmed                            // backends warmed up (Detail: how long it took)
 )
 
 // Mark is one timeline entry. Detail never holds what was said.

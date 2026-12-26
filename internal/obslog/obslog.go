@@ -43,6 +43,8 @@ func (o *observer) Mark(m call.Mark) {
 		o.log.Info("call started", append(attrs, "how", m.Detail)...)
 	case call.MarkCallEnd:
 		o.log.Info("call ended", append(attrs, "reason", m.Detail)...)
+	case call.MarkWarmed:
+		o.log.Debug("backends warmed up", append(attrs, "took", m.Detail)...)
 	case call.MarkDetached:
 		o.log.Info("connection lost, call kept for resume", attrs...)
 	case call.MarkState:

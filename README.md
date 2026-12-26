@@ -42,6 +42,7 @@ All settings are environment variables (container friendly); the process shuts d
 | `CALL_MAX_HISTORY`, `CALL_MIN_WORDS`, `CALL_LOOKAHEAD`, `CALL_MAX_UTTERANCE` | `16`, `3`, `2`, `30s` | history messages, sentences under N words merge forward, sentences synthesised ahead, longest utterance |
 | `CALL_PACING_LEAD` | `400ms` | how far ahead of playback audio is sent |
 | `CALL_SYSTEM_PROMPT` | German speech prompt | system prompt |
+| `CALL_WARMUP` | on (`off` disables) | when a new call starts, touch Whisper, the model and Piper once in the background so the first question meets loaded models and open connections (it also wakes `llm`) |
 | `CALL_LOG_LEVEL`, `CALL_SHUTDOWN_GRACE` | `info`, `10s` | |
 
 Logs are JSON lines with the call ID and the person's `sub`: call start and end, interrupts, per-turn stage latencies (`first audio` line), errors. They never carry audio, transcripts or answers, and never a token.
@@ -70,13 +71,14 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 
 | Package | Role |
 | :--- | :--- |
-| `internal/call` | **Domain.** Opaque values (`CallID`, `Subject`, `Language`, `Voice`, `TurnID`, `Token` (redacted), `PCM`), enums (`State`, `Role`, `EndReason`), the ports (`Transcriber`, `Chat`/`TokenStream`, `Synthesizer`, `TokenValidator`, `Access`, `ToolRunner`, `Output`, `Observer`, `Clock`), the per-call `Session` (state machine, turn pipeline, barge-in, history truncation to what was heard, sentence `Chunker`) and the `Service`/`Call` use cases (open, resume, maximum duration, token renewal, idle handling, one call per person). Knows nothing about HTTP, WebSocket, Ollama or files. |
+| `internal/call` | **Domain.** Opaque values (`CallID`, `Subject`, `Language`, `Voice`, `TurnID`, `Token` (redacted), `PCM`), enums (`State`, `Role`, `EndReason`), the ports (`Transcriber`, `Chat`/`TokenStream`, `Synthesizer`, `TokenValidator`, `Access`, `Warmer`, `ToolRunner`, `Output`, `Observer`, `Clock`), the per-call `Session` (state machine, turn pipeline, barge-in, history truncation to what was heard, sentence `Chunker`) and the `Service`/`Call` use cases (open, resume, maximum duration, token renewal, idle handling, one call per person). Knows nothing about HTTP, WebSocket, Ollama or files. |
 | `internal/wsapi` | **Transport.** The wire types (`messages.go`), the binary frame codec, the paced `output` (implements `call.Output` for one connection) and the HTTP/WebSocket `Handler`. Depends only on `call.Service`. |
 | `internal/speaches` | Adapter: `Transcriber` (`/v1/audio/transcriptions`) and `Synthesizer` (`/v1/audio/speech` through voice-router, raw PCM). |
 | `internal/ollama` | Adapter: `Chat` over `/v1/chat/completions` server-sent events, `reasoning_effort: none`. |
 | `internal/jwtauth` | Adapter: `TokenValidator` for Pocket ID JWTs (JWKS cached, rotation followed, throttled refresh). |
 | `internal/devauth` | Adapter: development `TokenValidator` (one API key), off by default. |
 | `internal/access` | Adapter: `Access` allow-list. |
+| `internal/warmup` | Adapter: `Warmer` (one tiny request to each backend at call start). |
 | `internal/obslog` | Adapter: `Observer` as slog lines (call ID, subject, latencies; no content). |
 | `internal/upstream` | Backend HTTP client with the optional API key (`Key`, redacted). |
 | `internal/clock`, `internal/wav` | System clock; WAV helpers. |

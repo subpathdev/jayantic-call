@@ -19,6 +19,7 @@ import (
 	"github.com/subpathdev/jayantic-call/internal/ollama"
 	"github.com/subpathdev/jayantic-call/internal/speaches"
 	"github.com/subpathdev/jayantic-call/internal/upstream"
+	"github.com/subpathdev/jayantic-call/internal/warmup"
 	"github.com/subpathdev/jayantic-call/internal/wsapi"
 )
 
@@ -73,10 +74,17 @@ func newApp(getenv func(string) string, stderr io.Writer) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
+	transcriber := speaches.NewTranscriber(stt, cfg.STTModel)
+	chat := ollama.NewChat(llm, cfg.ChatModel)
+	var warmer call.Warmer
+	if cfg.Warmup {
+		warmer = warmup.New(transcriber, chat, synth)
+	}
 	svc, err := call.NewService(cfg.Call, call.Deps{
-		Transcriber: speaches.NewTranscriber(stt, cfg.STTModel),
-		Chat:        ollama.NewChat(llm, cfg.ChatModel),
+		Transcriber: transcriber,
+		Chat:        chat,
 		Synthesizer: synth,
+		Warmer:      warmer,
 		Validator:   validator,
 		Access:      access.NewAllowList(cfg.AllowSubjects),
 		Tools:       call.NoTools(),
