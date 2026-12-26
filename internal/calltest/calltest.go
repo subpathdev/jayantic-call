@@ -340,3 +340,66 @@ func (d Deny) Authorize(_ context.Context, s call.Subject) error {
 	}
 	return nil
 }
+
+// Metrics records what the domain reports as call.Metrics.
+type Metrics struct {
+	mu sync.Mutex
+	// Started, Resumed, Detached and Turns count the matching events.
+	Started, Resumed, Detached, Turns, BargeIns int
+	Ended                                       map[call.EndReason]int
+	Durations                                   []time.Duration
+	Stages                                      map[call.Stage][]time.Duration
+	Stops                                       []time.Duration
+	Renewals                                    map[bool]int
+	Rejected                                    map[call.RejectReason]int
+	BackendErrors                               map[[2]string]int
+}
+
+// NewMetrics returns an empty recorder.
+func NewMetrics() *Metrics {
+	return &Metrics{Ended: map[call.EndReason]int{}, Stages: map[call.Stage][]time.Duration{}, Renewals: map[bool]int{},
+		Rejected: map[call.RejectReason]int{}, BackendErrors: map[[2]string]int{}}
+}
+
+func (m *Metrics) with(f func()) { m.mu.Lock(); defer m.mu.Unlock(); f() }
+
+// Get runs f with the recorder locked, so a test reads a consistent state.
+func (m *Metrics) Get(f func(*Metrics)) { m.with(func() { f(m) }) }
+
+// CallStarted implements call.Metrics.
+func (m *Metrics) CallStarted() { m.with(func() { m.Started++ }) }
+
+// CallResumed implements call.Metrics.
+func (m *Metrics) CallResumed() { m.with(func() { m.Resumed++ }) }
+
+// CallDetached implements call.Metrics.
+func (m *Metrics) CallDetached() { m.with(func() { m.Detached++ }) }
+
+// CallEnded implements call.Metrics.
+func (m *Metrics) CallEnded(r call.EndReason, d time.Duration) {
+	m.with(func() { m.Ended[r]++; m.Durations = append(m.Durations, d) })
+}
+
+// Turn implements call.Metrics.
+func (m *Metrics) Turn() { m.with(func() { m.Turns++ }) }
+
+// Stage implements call.Metrics.
+func (m *Metrics) Stage(s call.Stage, d time.Duration) {
+	m.with(func() { m.Stages[s] = append(m.Stages[s], d) })
+}
+
+// BargeIn implements call.Metrics.
+func (m *Metrics) BargeIn(stop time.Duration) {
+	m.with(func() { m.BargeIns++; m.Stops = append(m.Stops, stop) })
+}
+
+// TokenRenewal implements call.Metrics.
+func (m *Metrics) TokenRenewal(ok bool) { m.with(func() { m.Renewals[ok]++ }) }
+
+// UpgradeRejected implements call.Metrics.
+func (m *Metrics) UpgradeRejected(r call.RejectReason) { m.with(func() { m.Rejected[r]++ }) }
+
+// BackendError implements call.Metrics.
+func (m *Metrics) BackendError(b call.Backend, k call.ErrorKind) {
+	m.with(func() { m.BackendErrors[[2]string{b.String(), k.String()}]++ })
+}

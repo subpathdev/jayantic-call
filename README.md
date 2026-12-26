@@ -22,11 +22,12 @@ CALL_DEV_KEY_FILE=~/.config/agentgateway/jayantic-android.key \
 CALL_ADDR=127.0.0.1:8080 ./bin/call
 ```
 
-All settings are environment variables (container friendly); the process shuts down gracefully on SIGTERM (it tells every client with `bye` and close `1001`, then drains). `GET /healthz` and `GET /readyz` answer `ok`.
+All settings are environment variables (container friendly); the process shuts down gracefully on SIGTERM (it tells every client with `bye` and close `1001`, then drains). The call port serves only the WebSocket; `GET /metrics` (Prometheus text format), `GET /healthz` and `GET /readyz` are on a separate admin port (`CALL_ADMIN_ADDR`) that the gateway route never reaches. The metrics are listed in [docs/metrics.md](docs/metrics.md).
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `CALL_ADDR` | `:8080` | listen address |
+| `CALL_ADDR` | `:8080` | listen address of the call port (WebSocket only) |
+| `CALL_ADMIN_ADDR` | `:9090` | listen address of the admin port: `/metrics`, `/healthz`, `/readyz`; keep it off the gateway |
 | `CALL_BACKEND_URL` | required | base URL of the backends; `CALL_STT_URL`, `CALL_TTS_URL`, `CALL_LLM_URL` override one each (in the cluster: the speaches waker, voice-router, the Ollama waker) |
 | `CALL_BACKEND_KEY_FILE` | none | file with the backends' API key (read at start, never logged) |
 | `CALL_STT_MODEL` / `CALL_CHAT_MODEL` | `deepdml/faster-whisper-large-v3-turbo-ct2` / `gemma4:12b-it-q4_K_M` | models |
@@ -71,13 +72,14 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 
 | Package | Role |
 | :--- | :--- |
-| `internal/call` | **Domain.** Opaque values (`CallID`, `Subject`, `Language`, `Voice`, `TurnID`, `Token` (redacted), `PCM`), enums (`State`, `Role`, `EndReason`), the ports (`Transcriber`, `Chat`/`TokenStream`, `Synthesizer`, `TokenValidator`, `Access`, `Warmer`, `ToolRunner`, `Output`, `Observer`, `Clock`), the per-call `Session` (state machine, turn pipeline, barge-in, history truncation to what was heard, sentence `Chunker`) and the `Service`/`Call` use cases (open, resume, maximum duration, token renewal, idle handling, one call per person). Knows nothing about HTTP, WebSocket, Ollama or files. |
+| `internal/call` | **Domain.** Opaque values (`CallID`, `Subject`, `Language`, `Voice`, `TurnID`, `Token` (redacted), `PCM`), enums (`State`, `Role`, `EndReason`), the ports (`Transcriber`, `Chat`/`TokenStream`, `Synthesizer`, `TokenValidator`, `Access`, `Warmer`, `ToolRunner`, `Output`, `Observer`, `Metrics`, `Clock`), the per-call `Session` (state machine, turn pipeline, barge-in, history truncation to what was heard, sentence `Chunker`) and the `Service`/`Call` use cases (open, resume, maximum duration, token renewal, idle handling, one call per person). Knows nothing about HTTP, WebSocket, Ollama or files. |
 | `internal/wsapi` | **Transport.** The wire types (`messages.go`), the binary frame codec, the paced `output` (implements `call.Output` for one connection) and the HTTP/WebSocket `Handler`. Depends only on `call.Service`. |
 | `internal/speaches` | Adapter: `Transcriber` (`/v1/audio/transcriptions`) and `Synthesizer` (`/v1/audio/speech` through voice-router, raw PCM). |
 | `internal/ollama` | Adapter: `Chat` over `/v1/chat/completions` server-sent events, `reasoning_effort: none`. |
 | `internal/jwtauth` | Adapter: `TokenValidator` for Pocket ID JWTs (JWKS cached, rotation followed, throttled refresh). |
 | `internal/devauth` | Adapter: development `TokenValidator` (one API key), off by default. |
 | `internal/access` | Adapter: `Access` allow-list. |
+| `internal/prommetrics` | Adapter: the domain's `Metrics` port as Prometheus metrics (`jayantic_call_*`) plus the Go and process collectors, served at `/metrics`. |
 | `internal/warmup` | Adapter: `Warmer` (one tiny request to each backend at call start). |
 | `internal/speaches`, `internal/upstream` | Adapters: STT/TTS over HTTP. A transient upstream failure (502/503/504 or a transport error, never a cancel) is retried once after 100 ms; synthesis runs at most a few sentences ahead of playback. |
 | `internal/obslog` | Adapter: `Observer` as slog lines (call ID, subject, latencies; no content). |

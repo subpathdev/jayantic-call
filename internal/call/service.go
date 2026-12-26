@@ -66,6 +66,7 @@ type Deps struct {
 	Warmer      Warmer     // optional: runs when a new call starts
 	Clock       Clock
 	Observer    Observer
+	Metrics     Metrics // optional; NopMetrics by default
 }
 
 // OpenRequest asks for a new call or the resumption of one (plain data, kept: no rule of its own).
@@ -133,6 +134,10 @@ func NewService(set Settings, d Deps) (Service, error) {
 	if d.Tools == nil {
 		d.Tools = NoTools()
 	}
+	if d.Metrics == nil {
+		d.Metrics = NopMetrics()
+	}
+	d.Observer = multiObserver{d.Observer, newTurnMetrics(d.Metrics)}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &service{set: set.withDefaults(), d: d, ctx: ctx, stop: cancel,
 		calls: map[CallID]*callState{}, bySubject: map[Subject]*callState{}}, nil
@@ -151,6 +156,18 @@ type service struct {
 }
 
 func (s *service) Authenticate(ctx context.Context, token Token) (Identity, error) {
+	id, err := s.authenticate(ctx, token)
+	if err != nil {
+		if token.IsZero() {
+			s.d.Metrics.UpgradeRejected(RejectNoToken)
+		} else {
+			s.d.Metrics.UpgradeRejected(rejectReason(err))
+		}
+	}
+	return id, err
+}
+
+func (s *service) authenticate(ctx context.Context, token Token) (Identity, error) {
 	if token.IsZero() {
 		return nil, ErrUnauthorized
 	}
@@ -222,7 +239,7 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 		Lookahead: s.set.Lookahead, InputRate: s.set.InputRate, MaxUtterance: s.set.MaxUtterance,
 	}, SessionDeps{
 		Transcriber: s.d.Transcriber, Chat: s.d.Chat, Synthesizer: s.d.Synthesizer, Output: c.out,
-		Clock: s.d.Clock, Observer: callObserver{c: c},
+		Clock: s.d.Clock, Observer: callObserver{c: c}, Metrics: s.d.Metrics,
 	})
 	if err != nil {
 		return nil, err
@@ -239,11 +256,13 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 	s.bySubject[subject] = c
 	s.mu.Unlock()
 	c.mark(MarkCallStart, "new")
+	s.d.Metrics.CallStarted()
+	h := c.attach(0) // before the watcher starts: an unattached call is taken for a dropped one
 	go c.watch()
 	if s.d.Warmer != nil {
 		go s.warm(c, req.Lang)
 	}
-	return c.attach(0), nil
+	return h, nil
 }
 
 // warm prepares the backends for a new call, in the background.
@@ -270,6 +289,7 @@ func (s *service) resume(req OpenRequest) (Call, error) {
 		return nil, err
 	}
 	c.mark(MarkCallStart, "resumed")
+	s.d.Metrics.CallResumed()
 	return h, nil
 }
 
@@ -382,6 +402,7 @@ func (c *callState) detach(gen uint64) {
 	c.sess.Suspend()
 	c.out.swap(nil)
 	c.mark(MarkDetached, "")
+	c.svc.d.Metrics.CallDetached()
 	c.wake()
 }
 
@@ -402,6 +423,7 @@ func (c *callState) end(reason EndReason) {
 	c.sess.Close()
 	c.svc.forget(c)
 	c.mark(MarkCallEnd, reason.String())
+	c.svc.d.Metrics.CallEnded(reason, c.svc.d.Clock.Now().Sub(c.started))
 	close(c.done)
 }
 
@@ -591,6 +613,14 @@ func (a *attachment) Renew(ctx context.Context, token Token) error {
 	if !a.c.current(a.gen) {
 		return ErrCallEnded
 	}
+	err := a.renew(ctx, token)
+	if !errors.Is(err, ErrCallEnded) {
+		a.c.svc.d.Metrics.TokenRenewal(err == nil)
+	}
+	return err
+}
+
+func (a *attachment) renew(ctx context.Context, token Token) error {
 	id, err := a.c.svc.d.Validator.Validate(ctx, token)
 	if err != nil {
 		return err

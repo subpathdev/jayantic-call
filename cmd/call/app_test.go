@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -38,16 +39,28 @@ func TestServeHealthAuthAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	adminLn, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- a.serveOn(ctx, ln) }()
+	go func() { done <- a.serveOn(ctx, ln, adminLn) }()
 	base := "http://" + ln.Addr().String()
+	admin := "http://" + adminLn.Addr().String()
 
 	// No keep-alive: an unused pooled connection would count as active until the grace period ends.
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-	resp, err := client.Get(base + "/healthz")
+	resp, err := client.Get(admin + "/healthz")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz: %v %v", resp, err)
+	}
+	resp.Body.Close()
+
+	// The refused upgrade shows up on the admin port, which the call port does not expose.
+	resp, err = client.Get(base + "/metrics")
+	if err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("metrics on the call port: %v %v", resp, err)
 	}
 	resp.Body.Close()
 
@@ -58,6 +71,18 @@ func TestServeHealthAuthAndShutdown(t *testing.T) {
 		t.Fatalf("no token: %v %v", resp, err)
 	}
 	resp.Body.Close()
+
+	resp, err = client.Get(admin + "/metrics")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("metrics: %v %v", resp, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{`jayantic_call_upgrades_rejected_total{reason="no_token"} 1`, "go_goroutines", "process_cpu_seconds_total"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
 
 	cancel()
 	select {

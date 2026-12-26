@@ -21,8 +21,10 @@ const DefaultPrompt = "Du bist Jayantic, ein Sprachassistent am Telefon. Antwort
 
 // Config is the validated settings: a plain struct (kept: Load enforces every rule).
 type Config struct {
-	Addr     string
-	LogLevel slog.Level
+	Addr string
+	// AdminAddr serves /metrics, /healthz and /readyz; it is never routed by the gateway.
+	AdminAddr string
+	LogLevel  slog.Level
 
 	STTURL, TTSURL, LLMURL string
 	// BackendKeyFile is optional: a file with the API key for the three backends.
@@ -87,6 +89,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	c := Config{
 		Addr:           str("CALL_ADDR", ":8080"),
+		AdminAddr:      str("CALL_ADMIN_ADDR", ":9090"),
 		BackendKeyFile: getenv("CALL_BACKEND_KEY_FILE"),
 		STTModel:       str("CALL_STT_MODEL", "deepdml/faster-whisper-large-v3-turbo-ct2"),
 		ChatModel:      str("CALL_CHAT_MODEL", "gemma4:12b-it-q4_K_M"),

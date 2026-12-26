@@ -19,6 +19,7 @@ type svcRig struct {
 	val    *calltest.Validator
 	stt    *calltest.STT
 	marks  *calltest.Marks
+	met    *calltest.Metrics
 }
 
 func newSvc(t *testing.T, set call.Settings, deny calltest.Deny) *svcRig {
@@ -28,7 +29,7 @@ func newSvc(t *testing.T, set call.Settings, deny calltest.Deny) *svcRig {
 
 func newSvcWith(t *testing.T, set call.Settings, deny calltest.Deny, w *countingWarmer) *svcRig {
 	t.Helper()
-	r := &svcRig{clk: calltest.NewClock(), val: calltest.NewValidator(), stt: &calltest.STT{Text: "Hallo"}, marks: &calltest.Marks{}}
+	r := &svcRig{clk: calltest.NewClock(), val: calltest.NewValidator(), stt: &calltest.STT{Text: "Hallo"}, marks: &calltest.Marks{}, met: calltest.NewMetrics()}
 	set.Chunker = call.ChunkerOptions{MinWords: 3}
 	var warmer call.Warmer
 	if w != nil {
@@ -37,7 +38,7 @@ func newSvcWith(t *testing.T, set call.Settings, deny calltest.Deny, w *counting
 	svc, err := call.NewService(set, call.Deps{
 		Warmer:      warmer,
 		Transcriber: r.stt, Chat: &calltest.LLM{Answer: twoSentences}, Synthesizer: &calltest.TTS{},
-		Validator: r.val, Access: deny, Clock: r.clk, Observer: r.marks,
+		Validator: r.val, Access: deny, Clock: r.clk, Observer: r.marks, Metrics: r.met,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -242,8 +243,8 @@ func TestResumeWindowExpires(t *testing.T) {
 	if done(c)() {
 		t.Fatal("dropped before the window ended")
 	}
-	r.clk.Advance(2 * time.Second)
-	eventually(t, "window", done(c))
+	// The watcher may register its timer after an Advance; keep the clock moving until it fires.
+	eventually(t, "window", func() bool { r.clk.Advance(time.Second); return done(c)() })
 	if c.EndReason() != call.EndResumeExpired || r.svc.Active() != 0 {
 		t.Errorf("reason %s, active %d", c.EndReason(), r.svc.Active())
 	}

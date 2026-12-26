@@ -122,7 +122,7 @@ The states `connecting` and `confirming` of the design note do not exist in v1 (
 
 ## 5. Messages
 
-All JSON examples are complete messages. `turn_id` is a positive integer, counted per call from 1 and never reused; it survives a resume. `t_ms` is a client timestamp in milliseconds on any monotonic client clock; the service only logs it (latency numbers of the service start at the arrival of `speech.end`).
+All JSON examples are complete messages. `turn_id` is a positive integer, counted per call from 1 and never reused; it survives a resume. `t_ms` is a client timestamp in milliseconds on any monotonic client clock; the service only logs it (latency numbers of the service start at the last voiced frame, which is `hangover_ms` before the arrival of `speech.end`, or at that arrival if the client sends no `hangover_ms`).
 
 ### 5.1 Client to server
 
@@ -145,7 +145,7 @@ All JSON examples are complete messages. `turn_id` is a positive integer, counte
 
 **`speech.start`** `{"type":"speech.start","t_ms":123456}` — the client's endpointer decided that speech began. Starts an utterance in `listening`. In `thinking` or `speaking` it is an **implicit barge-in** (section 5.3).
 
-**`speech.end`** `{"type":"speech.end","t_ms":125000}` — the endpointer decided the utterance is over (after its hangover). The service transcribes what it received since `speech.start`.
+**`speech.end`** `{"type":"speech.end","t_ms":125000,"hangover_ms":500}` — the endpointer decided the utterance is over (after its hangover). The service transcribes what it received since `speech.start`. `hangover_ms` is optional (0 to 5000, larger values count as 5000): how long the endpointer waited after the last voiced frame. The service takes the last voiced frame to be that long before the arrival of `speech.end`, so its latency metrics (`docs/metrics.md`) measure from the last word, like the client does; without it they start at the arrival of `speech.end`.
 
 **`speech.cancel`** `{"type":"speech.cancel"}` — the speech was too short to count; the service drops the buffer and returns to `listening`.
 

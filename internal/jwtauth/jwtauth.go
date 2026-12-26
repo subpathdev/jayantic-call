@@ -99,7 +99,7 @@ func (v *validator) Validate(ctx context.Context, token call.Token) (call.Identi
 	}
 	exp := jwt.Expected{Issuer: v.cfg.Issuer, AnyAudience: jwt.Audience{v.cfg.Audience}, Time: v.clk.Now()}
 	if err := std.ValidateWithLeeway(exp, v.cfg.Leeway); err != nil {
-		return nil, fmt.Errorf("%w: %s", call.ErrUnauthorized, claimProblem(err))
+		return nil, fmt.Errorf("%w: %w", call.ErrUnauthorized, claimProblem(err))
 	}
 	subject, err := call.ParseSubject(std.Subject)
 	if err != nil {
@@ -112,19 +112,20 @@ func (v *validator) Validate(ctx context.Context, token call.Token) (call.Identi
 	return id, nil
 }
 
-// claimProblem names the failed check without echoing token content.
-func claimProblem(err error) string {
+// claimProblem names the failed check without echoing token content; an expired token and a wrong
+// audience also match call.ErrTokenExpired and call.ErrWrongAudience.
+func claimProblem(err error) error {
 	switch {
 	case errors.Is(err, jwt.ErrExpired):
-		return "token expired"
+		return fmt.Errorf("token expired: %w", call.ErrTokenExpired)
 	case errors.Is(err, jwt.ErrNotValidYet):
-		return "token not valid yet"
+		return errors.New("token not valid yet")
 	case errors.Is(err, jwt.ErrInvalidAudience):
-		return "wrong audience"
+		return fmt.Errorf("wrong audience: %w", call.ErrWrongAudience)
 	case errors.Is(err, jwt.ErrInvalidIssuer):
-		return "wrong issuer"
+		return errors.New("wrong issuer")
 	}
-	return "claims rejected"
+	return errors.New("claims rejected")
 }
 
 // key finds the verification key for kid, fetching the set when it is stale or the kid is unknown.

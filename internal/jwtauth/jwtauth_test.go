@@ -147,6 +147,13 @@ func TestValidate(t *testing.T) {
 				if !errors.Is(err, call.ErrUnauthorized) {
 					t.Fatalf("want ErrUnauthorized, got %v", err)
 				}
+				// the metrics tell these two apart from the other refusals
+				if got, want := errors.Is(err, call.ErrTokenExpired), tt.name == "expired"; got != want {
+					t.Errorf("ErrTokenExpired = %v, want %v", got, want)
+				}
+				if got, want := errors.Is(err, call.ErrWrongAudience), tt.name == "wrong audience"; got != want {
+					t.Errorf("ErrWrongAudience = %v, want %v", got, want)
+				}
 				return
 			}
 			if err != nil {

@@ -244,6 +244,10 @@ func (i identity) ExpiresAt() time.Time { return i.expires }
 var (
 	// ErrUnauthorized means the token is missing, malformed, expired or not for this service.
 	ErrUnauthorized = errors.New("call: unauthorized")
+	// ErrTokenExpired and ErrWrongAudience say more about an ErrUnauthorized; a validator wraps both
+	// (errors.Is matches either).
+	ErrTokenExpired  = errors.New("call: token expired")
+	ErrWrongAudience = errors.New("call: token is for another audience")
 	// ErrForbidden means the person is known but not allowed to call.
 	ErrForbidden = errors.New("call: forbidden")
 	// ErrSessionNotFound means there is no call to resume (never existed, expired or another person's).

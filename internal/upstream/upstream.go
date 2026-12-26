@@ -120,6 +120,9 @@ type StatusError struct {
 
 func (e *StatusError) Error() string { return e.text }
 
+// StatusCode is the HTTP status of the answer.
+func (e *StatusError) StatusCode() int { return e.Code }
+
 // Retryable reports whether repeating an idempotent request may help: the gateway or a backend
 // failed (502, 503, 504) or the connection broke (a pooled connection that the other side had
 // already closed). A cancelled or timed-out request is not retryable.

@@ -41,6 +41,7 @@ type SessionDeps struct {
 	Output      Output
 	Clock       Clock
 	Observer    Observer
+	Metrics     Metrics // optional
 }
 
 // Session is one call's state machine and its use cases. All methods that come from the client
@@ -92,6 +93,9 @@ func NewSession(cfg SessionConfig, d SessionDeps) (Session, error) {
 	}
 	if d.Transcriber == nil || d.Chat == nil || d.Synthesizer == nil || d.Output == nil || d.Clock == nil || d.Observer == nil {
 		return nil, errors.New("call: every dependency is required")
+	}
+	if d.Metrics == nil {
+		d.Metrics = NopMetrics()
 	}
 	if cfg.MaxUtterance <= 0 {
 		cfg.MaxUtterance = 30 * time.Second
@@ -440,7 +444,8 @@ func (s *session) finish(t *turn) {
 	s.transition(t.id, Listening)
 }
 
-func (s *session) fail(t *turn, kind FailureKind, stage string, err error) {
+func (s *session) fail(t *turn, kind FailureKind, backend Backend, stage string, err error) {
+	s.d.Metrics.BackendError(backend, classify(err))
 	s.markNow(t.id, MarkError, stage+": "+err.Error())
 	s.d.Output.Failure(Failure{Kind: kind, Message: stage + " failed"})
 }
@@ -463,7 +468,7 @@ func (s *session) run(t *turn, utterance PCM, voiceEnd time.Time) {
 	text = trimText(text)
 	if err != nil || text == "" {
 		if err != nil {
-			s.fail(t, FailSpeechToText, "stt", err)
+			s.fail(t, FailSpeechToText, BackendSTT, "stt", err)
 		}
 		s.finish(t)
 		return
@@ -487,7 +492,7 @@ func (s *session) run(t *turn, utterance PCM, voiceEnd time.Time) {
 	stream, err := s.d.Chat.Stream(t.ctx, msgs)
 	if err != nil {
 		if t.ctx.Err() == nil {
-			s.fail(t, FailModel, "chat", err)
+			s.fail(t, FailModel, BackendLLM, "chat", err)
 			s.finish(t)
 		}
 		return
@@ -523,7 +528,7 @@ func (s *session) run(t *turn, utterance PCM, voiceEnd time.Time) {
 		emit(chunker.Push(piece))
 		if err != nil {
 			if !errors.Is(err, io.EOF) && t.ctx.Err() == nil {
-				s.fail(t, FailModel, "chat stream", err)
+				s.fail(t, FailModel, BackendLLM, "chat stream", err)
 			}
 			break
 		}
@@ -592,7 +597,7 @@ func (s *session) send(t *turn, queue <-chan *item) {
 		}
 		if it.err != nil {
 			if t.ctx.Err() == nil {
-				s.fail(t, FailSpeechSynthesis, "tts", it.err)
+				s.fail(t, FailSpeechSynthesis, BackendTTS, "tts", it.err)
 			}
 			continue
 		}

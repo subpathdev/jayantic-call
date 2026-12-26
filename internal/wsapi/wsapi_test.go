@@ -15,15 +15,17 @@ import (
 	"github.com/subpathdev/jayantic-call/internal/call"
 	"github.com/subpathdev/jayantic-call/internal/calltest"
 	"github.com/subpathdev/jayantic-call/internal/clock"
+	"github.com/subpathdev/jayantic-call/internal/prommetrics"
 	"github.com/subpathdev/jayantic-call/internal/wsapi"
 )
 
 type env struct {
-	srv *httptest.Server
-	svc call.Service
-	val *calltest.Validator
-	stt *calltest.STT
-	llm *calltest.LLM
+	srv  *httptest.Server
+	svc  call.Service
+	val  *calltest.Validator
+	stt  *calltest.STT
+	llm  *calltest.LLM
+	prom prommetrics.Registry
 }
 
 func newEnv(t *testing.T, set call.Settings, opt wsapi.Options) *env {
@@ -33,11 +35,12 @@ func newEnv(t *testing.T, set call.Settings, opt wsapi.Options) *env {
 	e.val.Add("anna-token", "anna", time.Now().Add(time.Hour))
 	e.val.Add("mallory-token", "mallory", time.Now().Add(time.Hour))
 	e.val.Add("jan-token-2", "jan", time.Now().Add(2*time.Hour))
+	e.prom = prommetrics.New()
 	set.Chunker = call.ChunkerOptions{MinWords: 3}
 	set.IdleCheck = -1
 	svc, err := call.NewService(set, call.Deps{
 		Transcriber: e.stt, Chat: e.llm, Synthesizer: &calltest.TTS{}, Validator: e.val,
-		Access: calltest.Deny{"mallory": true}, Clock: clock.System(), Observer: &calltest.Marks{},
+		Access: calltest.Deny{"mallory": true}, Clock: clock.System(), Observer: &calltest.Marks{}, Metrics: e.prom,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +189,7 @@ func (c *client) speak() {
 	for range 50 {
 		c.frame(make([]byte, 640))
 	}
-	c.send(msg{"type": "speech.end", "t_ms": 1000})
+	c.send(msg{"type": "speech.end", "t_ms": 1000, "hangover_ms": 400})
 }
 
 func TestUpgradeIsRefused(t *testing.T) {
@@ -233,11 +236,12 @@ func TestUpgradeIsRefused(t *testing.T) {
 	}
 }
 
-func TestHealth(t *testing.T) {
+// Health and metrics are on the admin port; the call port, which the gateway routes, has neither.
+func TestCallPortHasNoAdminRoutes(t *testing.T) {
 	e := newEnv(t, call.Settings{}, wsapi.Options{})
-	for _, p := range []string{"/healthz", "/readyz"} {
+	for _, p := range []string{"/healthz", "/readyz", "/metrics"} {
 		resp, err := http.Get(e.srv.URL + p)
-		if err != nil || resp.StatusCode != http.StatusOK {
+		if err != nil || resp.StatusCode != http.StatusNotFound {
 			t.Errorf("%s: %v %v", p, resp, err)
 		}
 		resp.Body.Close()
@@ -585,5 +589,48 @@ func TestByeClosesNormally(t *testing.T) {
 	}
 	if e.svc.Active() != 0 {
 		t.Error("call still held after bye")
+	}
+}
+
+// scrape returns the metrics text of the service under test.
+func (e *env) scrape(t *testing.T) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	e.prom.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	return rec.Body.String()
+}
+
+// The end-to-end turn feeds the latency histograms and the call counters.
+func TestMetricsAfterATurn(t *testing.T) {
+	e := newEnv(t, call.Settings{}, wsapi.Options{OutRate: 22050})
+	if _, resp, err := e.dial(t, "wrong-token"); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad token: %v %v", resp, err)
+	}
+	c, _ := e.start(t, "jan-token", "")
+	c.speak()
+	c.until("turn.done", 5*time.Second)
+	c.send(map[string]any{"type": "bye"})
+	deadline := time.Now().Add(3 * time.Second)
+	for e.svc.Active() != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	body := e.scrape(t)
+	for _, want := range []string{
+		"jayantic_call_calls_started_total 1",
+		`jayantic_call_calls_ended_total{reason="hangup"} 1`,
+		"jayantic_call_active_calls 0",
+		"jayantic_call_turns_total 1",
+		"jayantic_call_endpoint_hangover_seconds_count 1",
+		`jayantic_call_endpoint_hangover_seconds_bucket{le="0.5"} 1`,              // the 400 ms the client reported
+		`jayantic_call_turn_stage_seconds_bucket{stage="first_audio",le="0.3"} 0`, // measured from the last word, 400 ms earlier
+		`jayantic_call_turn_stage_seconds_count{stage="transcript"} 1`,
+		`jayantic_call_turn_stage_seconds_count{stage="first_token"} 1`,
+		`jayantic_call_turn_stage_seconds_count{stage="first_synth"} 1`,
+		`jayantic_call_turn_stage_seconds_count{stage="first_audio"} 1`,
+		`jayantic_call_upgrades_rejected_total{reason="invalid"} 1`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("metrics lack %q", want)
+		}
 	}
 }

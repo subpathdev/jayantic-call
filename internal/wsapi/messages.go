@@ -88,6 +88,9 @@ type helloMsg struct {
 
 type speechMsg struct {
 	TMS int64 `json:"t_ms"`
+	// HangoverMS (speech.end only, optional) is how long the client's endpointer waited after the last
+	// voiced frame before it sent speech.end.
+	HangoverMS int64 `json:"hangover_ms"`
 }
 
 type interruptMsg struct {

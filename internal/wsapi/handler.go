@@ -37,7 +37,7 @@ type Handler interface {
 	Wait(ctx context.Context) error
 }
 
-// NewHandler returns the handler for GET /voice/v1/call (and /v1/call), /healthz and /readyz.
+// NewHandler returns the handler for GET /voice/v1/call (and /v1/call) only: health and metrics live on the admin port.
 func NewHandler(svc call.Service, opt Options) (Handler, error) {
 	if svc == nil {
 		return nil, errors.New("wsapi: service is required")
@@ -63,8 +63,6 @@ func NewHandler(svc call.Service, opt Options) (Handler, error) {
 	h := &handler{svc: svc, opt: opt, mux: http.NewServeMux()}
 	h.mux.HandleFunc("GET /voice/v1/call", h.serveCall)
 	h.mux.HandleFunc("GET /v1/call", h.serveCall)
-	h.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
-	h.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	return h, nil
 }
 
@@ -88,13 +86,18 @@ func (h *handler) Wait(ctx context.Context) error {
 	}
 }
 
-func bearer(r *http.Request) (call.Token, error) {
-	v := r.Header.Get("Authorization")
-	raw, ok := strings.CutPrefix(v, "Bearer ")
+// bearer returns the bearer token, or the zero Token if there is none or it is malformed; the
+// service refuses the zero Token (and counts it as "no token").
+func bearer(r *http.Request) call.Token {
+	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		return call.Token{}, errors.New("no bearer token")
+		return call.Token{}
 	}
-	return call.ParseToken(strings.TrimSpace(raw))
+	t, err := call.ParseToken(strings.TrimSpace(raw))
+	if err != nil {
+		return call.Token{}
+	}
+	return t
 }
 
 func offers(r *http.Request, proto string) bool {
@@ -113,13 +116,7 @@ func (h *handler) serveCall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing WebSocket subprotocol "+Subprotocol, http.StatusBadRequest)
 		return
 	}
-	token, err := bearer(r)
-	if err != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	id, err := h.svc.Authenticate(r.Context(), token)
+	id, err := h.svc.Authenticate(r.Context(), bearer(r))
 	switch {
 	case errors.Is(err, call.ErrUnauthorized):
 		h.opt.Log.Info("upgrade refused", "reason", "unauthorized", "error", err.Error())
@@ -386,7 +383,9 @@ func (c *connection) control(ctx context.Context, data []byte, cancel context.Ca
 	case "speech.start":
 		c.call.SpeechStarted()
 	case "speech.end":
-		c.call.SpeechEnded(time.Now())
+		// The last voiced frame was hangover_ms before speech.end (0 if the client does not say).
+		hang := min(max(msg.(*speechMsg).HangoverMS, 0), maxHangoverMS)
+		c.call.SpeechEnded(time.Now().Add(-time.Duration(hang) * time.Millisecond))
 	case "speech.cancel":
 		c.call.SpeechCancelled()
 	case "interrupt":
@@ -456,3 +455,6 @@ func (r *rate) allow() bool {
 	r.tokens--
 	return true
 }
+
+// maxHangoverMS bounds the hangover a client reports in speech.end; a larger value counts as this.
+const maxHangoverMS = 5000

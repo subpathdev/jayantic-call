@@ -203,6 +203,7 @@ type helloOut struct {
 type ctrl struct {
 	Type        string `json:"type"`
 	TMS         int64  `json:"t_ms,omitempty"`
+	HangoverMS  int64  `json:"hangover_ms,omitempty"`
 	TurnID      uint32 `json:"turn_id,omitempty"`
 	PlayedMS    *int64 `json:"played_ms,omitempty"`
 	AccessToken string `json:"access_token,omitempty"`
@@ -434,7 +435,7 @@ func (c *client) speechEnd(ctx context.Context, voiceEnd time.Time) {
 	c.pending = append(c.pending, t)
 	c.busy = true
 	c.mu.Unlock()
-	_ = c.send(ctx, ctrl{Type: "speech.end"})
+	_ = c.send(ctx, ctrl{Type: "speech.end", HangoverMS: time.Since(voiceEnd).Milliseconds()})
 	c.logf("speech end sent (%.0f ms after the last voiced frame)", t.SpeechEnd.Sub(voiceEnd).Seconds()*1000)
 }
 
