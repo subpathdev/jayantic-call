@@ -1,6 +1,7 @@
 package call
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -21,6 +22,20 @@ type LiveCaller interface {
 	// Renew takes over the token of a newer identity of the same person.
 	Renew(id Identity) error
 }
+
+// WithCaller marks ctx as work done for c, so that the adapters of the speech and model backends can
+// reach them as that person (ADR-0034). Every context the domain hands to a backend carries one.
+func WithCaller(ctx context.Context, c Caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// CallerFrom returns the caller that ctx works for, if it has one.
+func CallerFrom(ctx context.Context) (Caller, bool) {
+	c, ok := ctx.Value(callerKey{}).(Caller)
+	return c, ok
+}
+
+type callerKey struct{}
 
 // NewCaller returns the caller of a call.
 func NewCaller(id Identity, clk Clock) (LiveCaller, error) {

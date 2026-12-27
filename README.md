@@ -29,7 +29,7 @@ All settings are environment variables (container friendly); the process shuts d
 | `CALL_ADDR` | `:8080` | listen address of the call port (WebSocket only) |
 | `CALL_ADMIN_ADDR` | `:9090` | listen address of the admin port: `/metrics`, `/healthz`, `/readyz`; keep it off the gateway |
 | `CALL_BACKEND_URL` | required | base URL of the backends; `CALL_STT_URL`, `CALL_TTS_URL`, `CALL_LLM_URL` override one each (in the cluster: the speaches waker, voice-router, the Ollama waker) |
-| `CALL_BACKEND_KEY_FILE` | none | file with the backends' API key (read at start, never logged) |
+| `CALL_BACKEND_KEY_FILE` | none | file with a fixed API key for the backends (read at start, never logged). Without it, each request carries the caller's own login token (https or this machine only) |
 | `CALL_STT_MODEL` / `CALL_CHAT_MODEL` | `deepdml/faster-whisper-large-v3-turbo-ct2` / `gemma4:12b-it-q4_K_M` | models |
 | `CALL_TTS_RATE` | `22050` | sample rate of voice-router's raw PCM |
 | `CALL_AUTH_ISSUER` / `CALL_AUTH_AUDIENCE` / `CALL_AUTH_JWKS_URL` | `https://id.subpath.de` / `https://mcp.subpath.de/voice` / issuer + `/.well-known/jwks.json` | Pocket ID token validation (ADR-0030) |
@@ -45,7 +45,7 @@ All settings are environment variables (container friendly); the process shuts d
 | `CALL_SYSTEM_PROMPT` | German speech prompt | system prompt |
 | `CALL_WARMUP` | on (`off` disables) | when a new call starts, touch Whisper, the model and Piper once in the background so the first question meets loaded models and open connections (it also wakes `llm`) |
 | `CALL_TOOLS_SHOPPING_URL` | empty = off | MCP endpoint of the shopping list, e.g. `https://mcp.home.subpath.de/shopping/mcp` ([Tools](#tools)) |
-| `CALL_TOOLS_SHOPPING_KEY_FILE` | none | file with the call service's gateway key for that endpoint (read at start, never logged) |
+| `CALL_TOOLS_SHOPPING_KEY_FILE` | none | without it the caller's own login token is sent (must be https); with it, the service's key for that endpoint and the caller's `sub` as `X-Authenticated-Subject` |
 | `CALL_TOOLS_NOTES_URL` | empty = off | the notes' call route, e.g. `https://mcp.home.subpath.de/call/notes/mcp`. No key: the caller's own login token is sent (must be https) |
 | `CALL_TIMEZONE` | `Europe/Berlin` | time zone in which the model is told today's date (only for people with tools) |
 | `CALL_TOOLS_ALLOW` / `CALL_TOOLS_ALLOW_FILE` | empty = nobody has tools | per-person allow-list: rules `subject=grant,grant` separated by `;` or new lines (the file: one per line, `#` comments); a grant is a tool name, an endpoint (`shopping`, `notes`) or `*` |
@@ -57,14 +57,16 @@ Logs are JSON lines with the call ID and the person's `sub`: call start and end,
 
 ## Tools
 
-The model can call tools during a call. How the service logs in to a tool server depends on the endpoint:
+The model can call tools during a call. The service logs in to the tool servers, and to the model and speech backends, **as the person**:
 
 | Endpoint | Login | Gateway |
 | :--- | :--- | :--- |
-| notes | **the caller's own token** (ADR-0033): the Voice access token of the call, the newest one the phone has sent, only while it is valid | validates it on a call route of its own and checks the person there; no key exists |
-| shopping | **trusted service** (ADR-0032): the service's own gateway key and the caller's `sub` as `X-Authenticated-Subject` (the header the shopping service reads, ADR-0029) | checks the key; moves to the token when its call route exists |
+| model, speech-to-text, text-to-speech | **the caller's own token**: the Voice access token of the call, the newest one the phone has sent, only while it is valid | validates it and checks the person there |
+| notes, shopping | **the caller's own token** (ADR-0033) | validates it on a call route of its own and checks the person there; no key exists |
 
-The token is held in memory for the call, never logged, sent only to the configured URL (redirects are refused, plain http only to this machine), and never to the model or speech backends. A call without a valid token has no notes tools until the phone renews it. The development validator's key is never forwarded.
+A fixed key can still be configured for the backends (`CALL_BACKEND_KEY_FILE`) and for shopping (`CALL_TOOLS_SHOPPING_KEY_FILE`, then with the caller's `sub` as `X-Authenticated-Subject`, ADR-0032), for a gateway that has no token route.
+
+The token is held in memory for the call, never logged and sent only to the configured URLs (redirects are refused, plain http only to this machine). A call without a valid token reaches neither tools nor backends until the phone renews it. The development validator's key is never forwarded, so local runs with it need `CALL_BACKEND_KEY_FILE`.
 
 **The shopping list**, in the service's own catalogue (`internal/shoptools`; the catalogue, not the server, says what changes something):
 
@@ -137,7 +139,7 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 | `internal/warmup` | Adapter: `Warmer` (one tiny request to each backend at call start). |
 | `internal/speaches`, `internal/upstream` | Adapters: STT/TTS over HTTP. A transient upstream failure (502/503/504 or a transport error, never a cancel) is retried once after 100 ms; synthesis runs at most a few sentences ahead of playback. |
 | `internal/obslog` | Adapter: `Observer` as slog lines (call ID, subject, latencies; no content). |
-| `internal/upstream` | Backend HTTP client with the optional API key (`Key`, redacted). |
+| `internal/upstream` | Backend HTTP client with the caller's token or an optional API key (`Key`, redacted). |
 | `internal/clock`, `internal/wav` | System clock; WAV helpers. |
 | `internal/config` | Environment to validated settings. |
 | `internal/callclient`, `internal/vad` | The test client's logic (protocol client, sources, speaker, report) and the energy endpointer. |

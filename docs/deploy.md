@@ -20,7 +20,7 @@ Two ports: **8080** is the WebSocket (`/voice/v1/call`, `/v1/call`), **9090** is
 
 - **One replica, strategy `Recreate`.** A call lives in the memory of one pod and a resume has to reach the same pod. A rollout ends the calls with `bye` and close 1001 (`CALL_SHUTDOWN_GRACE`, kept below `terminationGracePeriodSeconds`); clients reconnect and start a new call.
 - **Only the call port is in the Service.** The gateway route targets Service port 8080; the admin port is reached by the PodMonitor and the probes directly, so a route can never expose `/metrics`.
-- **Keys come from Secrets that already exist** (`backendKey.existingSecret`, `devKey.existingSecret`), mounted read-only as files. The chart never holds a key. Leave `devKey` empty in production: it switches on the development validator.
+- **Keys come from Secrets that already exist** (`backendKey.existingSecret`, `devKey.existingSecret`), mounted read-only as files. The chart never holds a key. Without `backendKey` and `tools.shopping.key` the service sends each caller's own login token. Leave `devKey` empty in production: it switches on the development validator.
 - **NetworkPolicy** (off by default): ingress to the call port from `networkPolicy.from` (the gateway's proxy), to the admin port from `metricsFrom` (Prometheus); egress to DNS, the backends (`backend.to/ports`) and Pocket ID (`idp.to/ports`, 443). Settings the chart has no field for go in `env` as `CALL_*` variables.
 - `helm lint` and `helm template` with `ci-values.yaml` pass (run with `docker.io/alpine/helm`).
 
@@ -39,7 +39,6 @@ spec:
     config:
       backendURL: https://ollama.home.subpath.de
       allowSubjects: "<pocket-id-subject-of-jan>"
-    backendKey: {existingSecret: jayantic-call-backend-key}
     networkPolicy:
       enabled: true
       from:   # the home Gateway's proxy

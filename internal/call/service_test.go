@@ -374,15 +374,27 @@ func TestEndToEndTurnThroughTheService(t *testing.T) {
 	}
 	c.SpeechEnded(time.Now())
 	eventually(t, "answer", func() bool { return out.Has("done t1") })
+	if who := r.stt.LastCaller.Load(); who != "jan" {
+		t.Errorf("speech-to-text ran for %v, not for the caller", who)
+	}
 	if c.LastTurn().Seq() != 1 {
 		t.Errorf("last turn %v", c.LastTurn())
 	}
 	c.Interrupt(mustTurn(1), 500*time.Millisecond) // late interrupt reaches the session
 }
 
-type countingWarmer struct{ n atomic.Int32 }
+type countingWarmer struct {
+	n   atomic.Int32
+	who atomic.Value
+}
 
-func (w *countingWarmer) Warm(context.Context, call.Language) error { w.n.Add(1); return nil }
+func (w *countingWarmer) Warm(ctx context.Context, _ call.Language) error {
+	if c, ok := call.CallerFrom(ctx); ok {
+		w.who.Store(c.Subject().String())
+	}
+	w.n.Add(1)
+	return nil
+}
 
 func TestNewCallWarmsTheBackendsOnce(t *testing.T) {
 	r := newSvcWith(t, call.Settings{}, nil, &countingWarmer{})
@@ -395,5 +407,8 @@ func TestNewCallWarmsTheBackendsOnce(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	if w.n.Load() != 1 {
 		t.Errorf("warm-up ran %d times", w.n.Load())
+	}
+	if who := w.who.Load(); who != "jan" {
+		t.Errorf("warm-up ran for %v, not for the caller", who)
 	}
 }

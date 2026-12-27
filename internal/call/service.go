@@ -283,7 +283,7 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 
 // warm prepares the backends for a new call, in the background.
 func (s *service) warm(c *callState, lang Language) {
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(WithCaller(s.ctx, c.caller), 30*time.Second)
 	defer cancel()
 	start := s.d.Clock.Now()
 	if err := s.d.Warmer.Warm(ctx, lang); err != nil {
