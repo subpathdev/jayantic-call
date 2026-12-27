@@ -1,0 +1,17 @@
+# Backstage catalog entry for this repository. Owner and system are defined in
+# the lab catalog; where it runs is set there too.
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: jayantic-call
+  description: Call service of the Jayantic voice assistant - one WebSocket per call, streaming speech to speech with barge-in and confirmed tool calls.
+  annotations:
+    github.com/project-slug: subpathdev/jayantic-call
+    backstage.io/techdocs-ref: dir:.
+  tags: [go, voice]
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:lab
+  system: jayantic
+  consumesApis: [voice-router-api]

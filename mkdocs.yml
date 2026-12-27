@@ -1,0 +1,11 @@
+# Docs shown in Backstage (TechDocs) and checked by the `docs` job in CI.
+site_name: jayantic-call
+docs_dir: docs
+nav:
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Protocol: protocol.md
+  - Deployment: deploy.md
+  - Metrics: metrics.md
+plugins:
+  - techdocs-core
