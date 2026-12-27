@@ -443,7 +443,7 @@ func (s *session) SpeechEnded(voiceEnd time.Time) {
 // newTurn makes the next turn and makes it current. Callers hold s.mu.
 func (s *session) newTurn(announce string) *turn {
 	s.last++
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(WithCaller(context.Background(), s.cfg.Caller))
 	t := &turn{id: TurnID{n: s.last}, ctx: ctx, cancel: cancel, done: make(chan struct{}), announce: announce}
 	s.turn = t
 	return t

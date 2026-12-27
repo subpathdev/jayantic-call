@@ -134,13 +134,13 @@ func newTools(cfg config.Config, clk call.Clock, llm upstream.Upstream, log *slo
 	}
 	backends := map[call.Endpoint]call.ToolBackend{}
 	var closers []io.Closer
-	// The notes are reached as the person (ADR-0033). Shopping still takes the service's key for
-	// that route (ADR-0032) until its call route exists.
+	// Both are reached as the person (ADR-0033, ADR-0034). Shopping takes the service's key and the
+	// subject header instead if a key file is configured (ADR-0032).
 	for _, e := range []struct {
 		name, url string
 		auth      func() (mcpclient.Auth, error)
 	}{
-		{shoptools.EndpointName, cfg.Tools.ShoppingURL, serviceKey(cfg.Tools.ShoppingKeyFile)},
+		{shoptools.EndpointName, cfg.Tools.ShoppingURL, shoppingAuth(cfg.Tools.ShoppingKeyFile)},
 		{notestools.EndpointName, cfg.Tools.NotesURL, callerToken},
 	} {
 		if e.url == "" {
@@ -175,15 +175,16 @@ func newTools(cfg config.Config, clk call.Clock, llm upstream.Upstream, log *slo
 
 func callerToken() (mcpclient.Auth, error) { return mcpclient.CallerToken(), nil }
 
-// serviceKey reads the key file when the endpoint is used; an empty name sends no key.
-func serviceKey(keyFile string) func() (mcpclient.Auth, error) {
+// shoppingAuth sends the caller's own token, or, with a key file (read when the endpoint is used),
+// the service's key and the caller's subject.
+func shoppingAuth(keyFile string) func() (mcpclient.Auth, error) {
 	return func() (mcpclient.Auth, error) {
-		var key upstream.Key
-		if keyFile != "" {
-			var err error
-			if key, err = upstream.LoadKey(keyFile); err != nil {
-				return nil, err
-			}
+		if keyFile == "" {
+			return mcpclient.CallerToken(), nil
+		}
+		key, err := upstream.LoadKey(keyFile)
+		if err != nil {
+			return nil, err
 		}
 		return mcpclient.ServiceKey(key), nil
 	}

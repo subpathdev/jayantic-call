@@ -1,5 +1,6 @@
-// Package upstream reaches the speech and model backends over HTTP, with an optional API key read
-// from a file at run time.
+// Package upstream reaches the speech and model backends over HTTP. A request is made as the person
+// of the call (their own login token, ADR-0034), or with a fixed API key read from a file if the
+// service was given one.
 package upstream
 
 import (
@@ -7,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/subpathdev/jayantic-call/internal/call"
 )
 
 // Key is a backend API key. It prints redacted, so it cannot land in a log by accident.
@@ -60,7 +64,9 @@ type Upstream interface {
 }
 
 // New returns an Upstream for a base URL such as https://ollama.home.subpath.de or
-// http://voice-router:8080. The zero Key sends no Authorization header. Connections are kept open
+// http://voice-router:8080. With a Key, every request carries it. With the zero Key, a request
+// carries the login token of the caller in its context (call.WithCaller), but only to https or to
+// this machine: the token is the person. Redirects are not followed. Connections are kept open
 // between requests, but idle ones are closed after 30 s: an open idle connection to the GPU box's
 // waker counts as busy there.
 func New(base string, key Key) (Upstream, error) {
@@ -71,13 +77,18 @@ func New(base string, key Key) (Upstream, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxIdleConnsPerHost = 8
 	tr.IdleConnTimeout = 30 * time.Second
-	return &up{base: strings.TrimRight(u.String(), "/"), key: key, c: &http.Client{Transport: tr}}, nil
+	ip := net.ParseIP(u.Hostname())
+	private := u.Scheme == "https" || u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+	c := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &up{base: strings.TrimRight(u.String(), "/"), key: key, tokens: private, c: c}, nil
 }
 
 type up struct {
 	base string
 	key  Key
-	c    *http.Client
+	// tokens says whether login tokens may be sent to base.
+	tokens bool
+	c      *http.Client
 }
 
 func (g *up) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
@@ -85,29 +96,51 @@ func (g *up) NewRequest(ctx context.Context, method, path string, body io.Reader
 	if err != nil {
 		return nil, err
 	}
-	if !g.key.IsZero() {
-		req.Header.Set("Authorization", "Bearer "+g.key.s)
+	if bearer := g.bearer(ctx); bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	return req, nil
 }
 
+// bearer is the credential of a request made under ctx: the key, else the caller's token if there is
+// a valid one and it may be sent, else nothing.
+func (g *up) bearer(ctx context.Context) string {
+	if !g.key.IsZero() {
+		return g.key.s
+	}
+	c, ok := call.CallerFrom(ctx)
+	if !ok || !g.tokens {
+		return ""
+	}
+	token, ok := c.Token()
+	if !ok {
+		return ""
+	}
+	return token.Reveal()
+}
+
 func (g *up) Do(req *http.Request) (*http.Response, error) {
+	secret := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
 	resp, err := g.c.Do(req)
 	if err != nil {
-		return nil, redact(err, g.key)
+		return nil, redact(err, secret)
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return nil, &StatusError{Code: resp.StatusCode, text: fmt.Sprintf("%s %s: %s: %s", req.Method, req.URL.Path, resp.Status, strings.TrimSpace(string(b)))}
+		body := strings.TrimSpace(string(b))
+		if secret != "" {
+			body = strings.ReplaceAll(body, secret, "(redacted)")
+		}
+		return nil, &StatusError{Code: resp.StatusCode, text: fmt.Sprintf("%s %s: %s: %s", req.Method, req.URL.Path, resp.Status, body)}
 	}
 	return resp, nil
 }
 
-// redact keeps the key out of an error text.
-func redact(err error, key Key) error {
-	if key.s != "" && strings.Contains(err.Error(), key.s) {
-		return errors.New("request failed (details hidden: they contained the API key)")
+// redact keeps the credential out of an error text.
+func redact(err error, secret string) error {
+	if secret != "" && strings.Contains(err.Error(), secret) {
+		return errors.New("request failed (details hidden: they contained the credential)")
 	}
 	return err
 }

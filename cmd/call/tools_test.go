@@ -127,3 +127,46 @@ func TestToolsOfTwoEndpointsKeepTheirCredentialsAndPeople(t *testing.T) {
 		t.Errorf("notes got other credentials: %d", len(got))
 	}
 }
+
+func TestShoppingGetsTheCallersTokenWithoutAKeyFile(t *testing.T) {
+	var shop seen
+	cfg, err := config.Load(env(map[string]string{
+		"CALL_BACKEND_URL":        "http://127.0.0.1:1",
+		"CALL_TOOLS_SHOPPING_URL": toolServer(t, "list_items", &shop),
+		"CALL_TOOLS_ALLOW":        "jan=shopping",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	llm, err := upstream.New("http://127.0.0.1:1", upstream.Key{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, _, closers, err := newTools(cfg, clock.System(), llm, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, c := range closers {
+			_ = c.Close()
+		}
+	})
+	tok, err := call.ParseToken("jan-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := call.NewIdentity(calltest.Caller("jan").Subject(), time.Now().Add(time.Hour), call.ForwardToken(tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := call.NewCaller(id, clock.System())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tools.Tools(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if got := shop.keys(); !slices.Equal(got, []string{"Bearer jan-token"}) {
+		t.Errorf("shopping got other credentials: %d", len(got))
+	}
+}

@@ -57,8 +57,9 @@ tools:
 # Any other CALL_* variable: name: value
 env: {}
 
-# The API key the three backends expect, read from a Secret that exists already (the chart never
-# holds a key). Leave existingSecret empty if the backends need none.
+# A fixed API key for the three backends, read from a Secret that exists already (the chart never
+# holds a key). Leave existingSecret empty to send each caller's own login token instead (https
+# backends only).
 backendKey:
   existingSecret: ""
   key: key

@@ -89,12 +89,19 @@ type STT struct {
 	Calls atomic.Int32
 	// LastLen is the byte length of the last utterance.
 	LastLen atomic.Int64
+	// LastCaller is the subject of the caller in the last context ("" without one).
+	LastCaller atomic.Value
 }
 
 // Transcribe implements call.Transcriber.
 func (s *STT) Transcribe(ctx context.Context, u call.PCM, _ call.Language) (string, error) {
 	s.Calls.Add(1)
 	s.LastLen.Store(int64(len(u.Bytes())))
+	who := ""
+	if c, ok := call.CallerFrom(ctx); ok {
+		who = c.Subject().String()
+	}
+	s.LastCaller.Store(who)
 	if err := sleep(ctx, s.Delay); err != nil {
 		return "", err
 	}
