@@ -11,10 +11,12 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/subpathdev/jayantic-call/internal/call"
+	"github.com/subpathdev/jayantic-call/internal/calltest"
 	"github.com/subpathdev/jayantic-call/internal/clock"
 	"github.com/subpathdev/jayantic-call/internal/config"
 	"github.com/subpathdev/jayantic-call/internal/upstream"
@@ -49,7 +51,7 @@ func toolServer(t *testing.T, tool string, s *seen) string {
 	return hs.URL
 }
 
-func TestToolsOfTwoEndpointsKeepTheirKeysAndPeople(t *testing.T) {
+func TestToolsOfTwoEndpointsKeepTheirCredentialsAndPeople(t *testing.T) {
 	var shop, notes seen
 	keyFile := func(name string) string {
 		p := filepath.Join(t.TempDir(), name)
@@ -63,7 +65,6 @@ func TestToolsOfTwoEndpointsKeepTheirKeysAndPeople(t *testing.T) {
 		"CALL_TOOLS_SHOPPING_URL":      toolServer(t, "list_items", &shop),
 		"CALL_TOOLS_SHOPPING_KEY_FILE": keyFile("shop"),
 		"CALL_TOOLS_NOTES_URL":         toolServer(t, "list_tasks", &notes),
-		"CALL_TOOLS_NOTES_KEY_FILE":    keyFile("notes"),
 		"CALL_TOOLS_ALLOW":             "jan=shopping,notes;anna=shopping",
 	}))
 	if err != nil {
@@ -83,15 +84,23 @@ func TestToolsOfTwoEndpointsKeepTheirKeysAndPeople(t *testing.T) {
 		}
 	})
 
-	subject := func(s string) call.Subject {
-		v, err := call.ParseSubject(s)
+	caller := func(who string) call.Caller {
+		tok, err := call.ParseToken(who + "-token")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return v
+		id, err := call.NewIdentity(calltest.Caller(who).Subject(), time.Now().Add(time.Hour), call.ForwardToken(tok))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := call.NewCaller(id, clock.System())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
 	}
 	names := func(who string) []string {
-		specs, err := tools.Tools(context.Background(), subject(who))
+		specs, err := tools.Tools(context.Background(), caller(who))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +123,7 @@ func TestToolsOfTwoEndpointsKeepTheirKeysAndPeople(t *testing.T) {
 	if got := shop.keys(); !slices.Equal(got, []string{"Bearer shop-key"}) {
 		t.Errorf("shopping got other keys: %d", len(got))
 	}
-	if got := notes.keys(); !slices.Equal(got, []string{"Bearer notes-key"}) {
-		t.Errorf("notes got other keys: %d", len(got))
+	if got := notes.keys(); !slices.Equal(got, []string{"Bearer jan-token"}) {
+		t.Errorf("notes got other credentials: %d", len(got))
 	}
 }

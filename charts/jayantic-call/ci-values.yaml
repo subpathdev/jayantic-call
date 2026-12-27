@@ -13,9 +13,7 @@ tools:
     key:
       existingSecret: call-shopping-key
   notes:
-    url: https://mcp.home.example/notes-call/mcp
-    key:
-      existingSecret: call-notes-key
+    url: https://mcp.home.example/call/notes/mcp
   allow:
     - "jan=shopping,notes"
     - "anna=list_items,list_categories"

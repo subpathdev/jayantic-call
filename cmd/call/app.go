@@ -134,22 +134,23 @@ func newTools(cfg config.Config, clk call.Clock, llm upstream.Upstream, log *slo
 	}
 	backends := map[call.Endpoint]call.ToolBackend{}
 	var closers []io.Closer
-	// Each endpoint has its own key: a key opens one gateway route.
-	for _, e := range []struct{ name, url, keyFile string }{
-		{shoptools.EndpointName, cfg.Tools.ShoppingURL, cfg.Tools.ShoppingKeyFile},
-		{notestools.EndpointName, cfg.Tools.NotesURL, cfg.Tools.NotesKeyFile},
+	// The notes are reached as the person (ADR-0033). Shopping still takes the service's key for
+	// that route (ADR-0032) until its call route exists.
+	for _, e := range []struct {
+		name, url string
+		auth      func() (mcpclient.Auth, error)
+	}{
+		{shoptools.EndpointName, cfg.Tools.ShoppingURL, serviceKey(cfg.Tools.ShoppingKeyFile)},
+		{notestools.EndpointName, cfg.Tools.NotesURL, callerToken},
 	} {
 		if e.url == "" {
 			continue
 		}
-		var key upstream.Key
-		if e.keyFile != "" {
-			var err error
-			if key, err = upstream.LoadKey(e.keyFile); err != nil {
-				return nil, nil, nil, err
-			}
+		auth, err := e.auth()
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		b, err := mcpclient.New(mcpclient.Config{URL: e.url, Key: key}, clk)
+		b, err := mcpclient.New(mcpclient.Config{URL: e.url, Auth: auth}, clk)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -170,6 +171,22 @@ func newTools(cfg config.Config, clk call.Clock, llm upstream.Upstream, log *slo
 	}
 	log.Info("tools are on", "endpoints", len(backends), "allow_rules", len(rules))
 	return tb, ollama.NewToolChat(llm, cfg.ChatModel), closers, nil
+}
+
+func callerToken() (mcpclient.Auth, error) { return mcpclient.CallerToken(), nil }
+
+// serviceKey reads the key file when the endpoint is used; an empty name sends no key.
+func serviceKey(keyFile string) func() (mcpclient.Auth, error) {
+	return func() (mcpclient.Auth, error) {
+		var key upstream.Key
+		if keyFile != "" {
+			var err error
+			if key, err = upstream.LoadKey(keyFile); err != nil {
+				return nil, err
+			}
+		}
+		return mcpclient.ServiceKey(key), nil
+	}
 }
 
 // catalogue is every tool the service knows. An endpoint without a configured backend offers none.

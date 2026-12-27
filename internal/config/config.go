@@ -35,8 +35,8 @@ type Tools struct {
 	ShoppingURL string
 	// ShoppingKeyFile holds the call service's gateway key for that endpoint.
 	ShoppingKeyFile string
-	// NotesURL and NotesKeyFile are the same for the notes; its key is its own.
-	NotesURL, NotesKeyFile string
+	// NotesURL is the notes' call route; it is reached with the caller's own token, not a key.
+	NotesURL string
 	// AllowFile is a file with allow-list rules, read at start; Allow is the same syntax from the
 	// environment. An empty allow-list means no person has tools.
 	AllowFile string
@@ -197,7 +197,6 @@ func Load(getenv func(string) string) (Config, error) {
 		ShoppingURL:     getenv("CALL_TOOLS_SHOPPING_URL"),
 		ShoppingKeyFile: getenv("CALL_TOOLS_SHOPPING_KEY_FILE"),
 		NotesURL:        getenv("CALL_TOOLS_NOTES_URL"),
-		NotesKeyFile:    getenv("CALL_TOOLS_NOTES_KEY_FILE"),
 		AllowFile:       getenv("CALL_TOOLS_ALLOW_FILE"),
 	}
 	for name, v := range map[string]string{"CALL_TOOLS_SHOPPING_URL": c.Tools.ShoppingURL, "CALL_TOOLS_NOTES_URL": c.Tools.NotesURL} {

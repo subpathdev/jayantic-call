@@ -81,7 +81,7 @@ func newToolEnv(t *testing.T, rounds []calltest.Round) *toolEnv {
 	e.val.Add("anna-token", "anna", time.Now().Add(time.Hour))
 	e.prom = prommetrics.New(prommetrics.WithTools(shoptools.Names()...))
 	key, _ := upstream.ParseKey("shop-key")
-	b, err := mcpclient.New(mcpclient.Config{URL: te.shop.URL, Key: key}, clock.System())
+	b, err := mcpclient.New(mcpclient.Config{URL: te.shop.URL, Auth: mcpclient.ServiceKey(key)}, clock.System())
 	if err != nil {
 		t.Fatal(err)
 	}

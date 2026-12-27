@@ -69,10 +69,6 @@ spec:
             - name: CALL_TOOLS_NOTES_URL
               value: {{ . | quote }}
             {{- end }}
-            {{- if .Values.tools.notes.key.existingSecret }}
-            - name: CALL_TOOLS_NOTES_KEY_FILE
-              value: /secrets/tools-notes/{{ .Values.tools.notes.key.key }}
-            {{- end }}
             {{- with .Values.tools.allow }}
             - name: CALL_TOOLS_ALLOW
               value: {{ join ";" . | quote }}
@@ -126,11 +122,6 @@ spec:
               mountPath: /secrets/tools-shopping
               readOnly: true
             {{- end }}
-            {{- if .Values.tools.notes.key.existingSecret }}
-            - name: tools-notes-key
-              mountPath: /secrets/tools-notes
-              readOnly: true
-            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
@@ -150,11 +141,5 @@ spec:
         - name: tools-shopping-key
           secret:
             secretName: {{ .Values.tools.shopping.key.existingSecret }}
-            defaultMode: 0440
-        {{- end }}
-        {{- if .Values.tools.notes.key.existingSecret }}
-        - name: tools-notes-key
-          secret:
-            secretName: {{ .Values.tools.notes.key.existingSecret }}
             defaultMode: 0440
         {{- end }}

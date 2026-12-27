@@ -105,7 +105,7 @@ func (v *validator) Validate(ctx context.Context, token call.Token) (call.Identi
 	if err != nil {
 		return nil, fmt.Errorf("%w: no usable subject", call.ErrUnauthorized)
 	}
-	id, err := call.NewIdentity(subject, std.Expiry.Time())
+	id, err := call.NewIdentity(subject, std.Expiry.Time(), call.ForwardToken(token))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", call.ErrUnauthorized, err)
 	}

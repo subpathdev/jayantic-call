@@ -15,8 +15,10 @@ import (
 type SessionConfig struct {
 	Call    CallID
 	Subject Subject
-	Lang    Language
-	Voice   Voice
+	// Caller is who tools are called for; it must be Subject's. Nil means a caller without a token.
+	Caller Caller
+	Lang   Language
+	Voice  Voice
 
 	SystemPrompt string
 	// MaxHistory caps the messages sent to the model (0 keeps all).
@@ -106,6 +108,11 @@ func NewSession(cfg SessionConfig, d SessionDeps) (Session, error) {
 	}
 	if d.Transcriber == nil || d.Chat == nil || d.Synthesizer == nil || d.Output == nil || d.Clock == nil || d.Observer == nil {
 		return nil, errors.New("call: every dependency is required")
+	}
+	if cfg.Caller == nil {
+		cfg.Caller = tokenless{subject: cfg.Subject}
+	} else if cfg.Caller.Subject() != cfg.Subject {
+		return nil, errors.New("call: caller is another person than the subject")
 	}
 	if d.Metrics == nil {
 		d.Metrics = NopMetrics()

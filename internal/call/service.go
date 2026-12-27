@@ -238,13 +238,17 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 		old.end(EndReplaced)
 	}
 
-	c := &callState{svc: s, id: id, subject: subject, out: &switchOutput{}, exp: req.Identity.ExpiresAt(),
+	who, err := NewCaller(req.Identity, s.d.Clock)
+	if err != nil {
+		return nil, err
+	}
+	c := &callState{svc: s, id: id, subject: subject, caller: who, out: &switchOutput{}, exp: req.Identity.ExpiresAt(),
 		done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	now := s.d.Clock.Now()
 	c.started, c.lastActivity = now, now
 	c.out.swap(req.Output)
 	sess, err := NewSession(SessionConfig{
-		Call: id, Subject: subject, Lang: req.Lang, Voice: req.Voice,
+		Call: id, Subject: subject, Caller: who, Lang: req.Lang, Voice: req.Voice,
 		SystemPrompt: s.set.SystemPrompt, MaxHistory: s.set.MaxHistory, Chunker: s.set.Chunker,
 		Lookahead: s.set.Lookahead, InputRate: s.set.InputRate, MaxUtterance: s.set.MaxUtterance,
 		ToolPrompt: s.set.ToolPrompt, Location: s.set.Location, ToolTimeout: s.set.ToolTimeout, ConfirmTimeout: s.set.ConfirmTimeout, MaxToolRounds: s.set.MaxToolRounds,
@@ -320,6 +324,7 @@ type callState struct {
 	id      CallID
 	subject Subject
 	sess    Session
+	caller  LiveCaller
 	out     *switchOutput
 	done    chan struct{}
 	kick    chan struct{}
@@ -386,6 +391,10 @@ func (c *callState) takeOver(out Output, id Identity) (*attachment, error) {
 	if c.ended {
 		c.mu.Unlock()
 		return nil, ErrSessionNotFound
+	}
+	if err := c.caller.Renew(id); err != nil {
+		c.mu.Unlock()
+		return nil, err
 	}
 	c.attached, c.detachedAt, c.resumed = true, time.Time{}, true
 	c.exp, c.warned = id.ExpiresAt(), false
@@ -641,6 +650,9 @@ func (a *attachment) renew(ctx context.Context, token Token) error {
 		return fmt.Errorf("%w: token is for another person", ErrUnauthorized)
 	}
 	if err := a.c.svc.d.Access.Authorize(ctx, id.Subject()); err != nil {
+		return err
+	}
+	if err := a.c.caller.Renew(id); err != nil {
 		return err
 	}
 	a.c.mu.Lock()

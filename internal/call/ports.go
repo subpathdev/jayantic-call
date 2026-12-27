@@ -223,24 +223,40 @@ type Identity interface {
 	Subject() Subject
 	// ExpiresAt is when the token stops being valid.
 	ExpiresAt() time.Time
+	// Forwardable is the validated token itself if it may be sent on to a tool server as the person,
+	// else the zero Token.
+	Forwardable() Token
 }
 
+// IdentityOption adds to an Identity.
+type IdentityOption func(*identity)
+
+// ForwardToken lets the validated token be sent on to tool servers (ADR-0033). Only a validator of
+// real login tokens passes it.
+func ForwardToken(t Token) IdentityOption { return func(i *identity) { i.token = t } }
+
 // NewIdentity makes an Identity.
-func NewIdentity(subject Subject, expires time.Time) (Identity, error) {
+func NewIdentity(subject Subject, expires time.Time, opts ...IdentityOption) (Identity, error) {
 	if subject.IsZero() {
 		return nil, errors.New("identity: subject is required")
 	}
 	if expires.IsZero() {
 		return nil, errors.New("identity: expiry is required")
 	}
-	return identity{subject: subject, expires: expires}, nil
+	i := identity{subject: subject, expires: expires}
+	for _, o := range opts {
+		o(&i)
+	}
+	return i, nil
 }
 
 type identity struct {
 	subject Subject
 	expires time.Time
+	token   Token
 }
 
+func (i identity) Forwardable() Token   { return i.token }
 func (i identity) Subject() Subject     { return i.subject }
 func (i identity) ExpiresAt() time.Time { return i.expires }
 

@@ -166,6 +166,21 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// A validated login token may be sent on to tool servers (ADR-0033).
+func TestValidatedTokenIsForwardable(t *testing.T) {
+	p := newIDP(t)
+	key := p.newKey("k1", true)
+	clk := calltest.NewClock()
+	token := sign(t, key, jose.RS256, "k1", claims(clk.Now()))
+	id, err := newValidator(t, p, clk).Validate(context.Background(), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.Forwardable() != token {
+		t.Error("the validated token is not forwardable")
+	}
+}
+
 func TestGarbageTokens(t *testing.T) {
 	p := newIDP(t)
 	p.newKey("k1", true)

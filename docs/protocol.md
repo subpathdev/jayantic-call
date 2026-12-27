@@ -237,7 +237,7 @@ If the client cannot know the turn (the question is still being transcribed), it
 
 ### 5.4 Tool calls and the spoken confirmation
 
-When the person may use tools (an allow-list in the service, ADR-0032; without a rule there are none), the model may call them during a turn. For the client this changes nothing about the audio messages: a turn is still `transcript.final`, `reply.text`, audio, `turn.done`. The extra messages are `tool` events and the state `confirming`.
+When the person may use tools (an allow-list in the service; without a rule there are none). The notes are reached with the token the client sends (ADR-0033), so renewing it in time also keeps those tools working, the model may call them during a turn. For the client this changes nothing about the audio messages: a turn is still `transcript.final`, `reply.text`, audio, `turn.done`. The extra messages are `tool` events and the state `confirming`.
 
 **Read tools** (for example `list_items`, `list_tasks`) run at once: `tool started`, `tool done`, then the answer is spoken as usual. The turn is a little longer (about 0.2 to 0.3 s more before the first word, measured).
 

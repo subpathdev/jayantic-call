@@ -155,12 +155,13 @@ type BackendCall struct {
 }
 
 // List implements call.ToolBackend.
-func (b *Backend) List(context.Context, call.Subject) ([]call.ToolSpec, error) {
+func (b *Backend) List(context.Context, call.Caller) ([]call.ToolSpec, error) {
 	return b.Specs, b.ListErr
 }
 
 // Call implements call.ToolBackend.
-func (b *Backend) Call(ctx context.Context, sub call.Subject, name call.ToolName, args call.ToolArgs) (call.ToolResult, error) {
+func (b *Backend) Call(ctx context.Context, who call.Caller, name call.ToolName, args call.ToolArgs) (call.ToolResult, error) {
+	sub := who.Subject()
 	b.mu.Lock()
 	b.calls = append(b.calls, BackendCall{Subject: sub.String(), Tool: name.String(), Args: string(args.JSON())})
 	b.mu.Unlock()
@@ -192,3 +193,17 @@ func Spec(name, desc string) call.ToolSpec {
 	}
 	return call.ToolSpec{Name: n, Description: desc, Schema: []byte(`{"type":"object"}`)}
 }
+
+// Caller is a call.Caller of a person without a token. It panics on an invalid subject.
+func Caller(subject string) call.Caller {
+	s, err := call.ParseSubject(subject)
+	if err != nil {
+		panic(err)
+	}
+	return person{s}
+}
+
+type person struct{ s call.Subject }
+
+func (p person) Subject() call.Subject     { return p.s }
+func (p person) Token() (call.Token, bool) { return call.Token{}, false }

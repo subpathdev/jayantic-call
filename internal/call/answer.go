@@ -129,7 +129,7 @@ func (s *session) toolSpecs(t *turn) []ToolSpec {
 	}
 	ctx, cancel := context.WithTimeout(t.ctx, s.cfg.ToolTimeout)
 	defer cancel()
-	specs, err := s.d.Tools.Tools(ctx, s.cfg.Subject)
+	specs, err := s.d.Tools.Tools(ctx, s.cfg.Caller)
 	if err != nil && t.ctx.Err() == nil {
 		s.markNow(t.id, MarkError, "tools: "+err.Error())
 	}
@@ -285,7 +285,7 @@ func (s *session) runTool(ctx context.Context, t *turn, c ToolCall, appr Approva
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.ToolTimeout)
 	defer cancel()
 	start := s.d.Clock.Now()
-	res, err := s.d.Tools.Run(rctx, s.cfg.Subject, c, appr)
+	res, err := s.d.Tools.Run(rctx, s.cfg.Caller, c, appr)
 	took := s.d.Clock.Now().Sub(start)
 
 	out := ToolOK
