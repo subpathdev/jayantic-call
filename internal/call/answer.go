@@ -129,7 +129,7 @@ func (s *session) toolSpecs(t *turn) []ToolSpec {
 	}
 	ctx, cancel := context.WithTimeout(t.ctx, s.cfg.ToolTimeout)
 	defer cancel()
-	specs, err := s.d.Tools.Tools(ctx, s.cfg.Subject)
+	specs, err := s.d.Tools.Tools(ctx, s.cfg.Caller)
 	if err != nil && t.ctx.Err() == nil {
 		s.markNow(t.id, MarkError, "tools: "+err.Error())
 	}
@@ -141,8 +141,12 @@ func (s *session) system(withTools bool) []Message {
 		return nil
 	}
 	p := s.cfg.SystemPrompt
-	if withTools && s.cfg.ToolPrompt != "" {
-		p += " " + s.cfg.ToolPrompt
+	if withTools {
+		// Tools take dates (a due date, a day to buy): the model cannot know today's.
+		p += " " + today(s.d.Clock.Now().In(s.cfg.Location))
+		if s.cfg.ToolPrompt != "" {
+			p += " " + s.cfg.ToolPrompt
+		}
 	}
 	return []Message{{Role: RoleSystem, Text: p}}
 }
@@ -281,7 +285,7 @@ func (s *session) runTool(ctx context.Context, t *turn, c ToolCall, appr Approva
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.ToolTimeout)
 	defer cancel()
 	start := s.d.Clock.Now()
-	res, err := s.d.Tools.Run(rctx, s.cfg.Subject, c, appr)
+	res, err := s.d.Tools.Run(rctx, s.cfg.Caller, c, appr)
 	took := s.d.Clock.Now().Sub(start)
 
 	out := ToolOK

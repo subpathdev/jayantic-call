@@ -106,7 +106,7 @@ func TestToolboxGrantForms(t *testing.T) {
 		"*":          {"add_items", "list_items", "add_note"},
 	} {
 		tb, _, _ := newToolbox(t, call.ToolRule{Subject: a, Grants: []string{grant}})
-		specs, err := tb.Tools(context.Background(), a)
+		specs, err := tb.Tools(context.Background(), calltest.Caller(a.String()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,11 +119,11 @@ func TestToolboxGrantForms(t *testing.T) {
 
 func TestToolboxDefaultDenyOffersNothing(t *testing.T) {
 	tb, shop, _ := newToolbox(t)
-	specs, err := tb.Tools(context.Background(), subj(t, "nobody"))
+	specs, err := tb.Tools(context.Background(), calltest.Caller("nobody"))
 	if err != nil || len(specs) != 0 {
 		t.Errorf("specs %v err %v", specs, err)
 	}
-	if _, err := tb.Run(context.Background(), subj(t, "nobody"), calltest.Call("c", "list_items", `{}`), call.Approval{}); !errors.Is(err, call.ErrToolDenied) {
+	if _, err := tb.Run(context.Background(), calltest.Caller("nobody"), calltest.Call("c", "list_items", `{}`), call.Approval{}); !errors.Is(err, call.ErrToolDenied) {
 		t.Errorf("err = %v", err)
 	}
 	if len(shop.Calls()) != 0 {
@@ -155,7 +155,7 @@ func TestToolboxOffersOnlyCatalogueToolsWithCatalogueDescription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	specs, _ := tb.Tools(context.Background(), a)
+	specs, _ := tb.Tools(context.Background(), calltest.Caller(a.String()))
 	if len(specs) != 1 || specs[0].Name.String() != "list_items" || specs[0].Description != "service text" {
 		t.Errorf("specs = %+v", specs)
 	}
@@ -165,7 +165,7 @@ func TestToolboxListFailureKeepsOtherEndpoints(t *testing.T) {
 	a := subj(t, "a")
 	tb, shop, _ := newToolbox(t, call.ToolRule{Subject: a, Grants: []string{"*"}})
 	shop.ListErr = errors.New("down")
-	specs, err := tb.Tools(context.Background(), a)
+	specs, err := tb.Tools(context.Background(), calltest.Caller(a.String()))
 	if err == nil {
 		t.Error("no error for the failed endpoint")
 	}
@@ -178,7 +178,7 @@ func TestToolboxWriteNeedsApproval(t *testing.T) {
 	a := subj(t, "a")
 	tb, shop, _ := newToolbox(t, call.ToolRule{Subject: a, Grants: []string{"*"}})
 	c := calltest.Call("c", "add_items", `{"items":[{"name":"Milch"}]}`)
-	if _, err := tb.Run(context.Background(), a, c, call.Approval{}); !errors.Is(err, call.ErrNotConfirmed) {
+	if _, err := tb.Run(context.Background(), calltest.Caller(a.String()), c, call.Approval{}); !errors.Is(err, call.ErrNotConfirmed) {
 		t.Fatalf("err = %v, want ErrNotConfirmed", err)
 	}
 	if len(shop.Calls()) != 0 {

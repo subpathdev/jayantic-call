@@ -30,8 +30,8 @@ config:
   # How long a stop waits for calls to say goodbye; keep it below terminationGracePeriodSeconds.
   shutdownGrace: 20s
 
-# Tool calls (ADR-0032): the service calls tool servers as a trusted service, with its own gateway
-# key per endpoint and the caller's subject in a header. Nobody has tools until an endpoint has a
+# Tool calls. Shopping (ADR-0032): the service's own gateway key and the caller's subject in a
+# header. Notes (ADR-0033): the caller's own login token. Nobody has tools until an endpoint has a
 # url AND a person has an allow rule.
 tools:
   shopping:
@@ -42,8 +42,13 @@ tools:
     key:
       existingSecret: ""
       key: key
+  notes:
+    # The notes' call route on the gateway, e.g. https://mcp.home.subpath.de/call/notes/mcp. Empty:
+    # off. It takes no key: the service sends the caller's own login token and the gateway checks
+    # it (ADR-0033). Must be https. The notes are one person's: give the grant to nobody else.
+    url: ""
   # The per-person allow-list, one rule per entry: "<Pocket ID subject>=<grant>,<grant>". A grant is
-  # a tool name (add_items), an endpoint (shopping) or "*". A person without a rule has no tools.
+  # a tool name (add_items), an endpoint (shopping, notes) or "*". A person without a rule has no tools.
   allow: []
   # Go durations; empty keeps the defaults (15s, 30s).
   toolTimeout: ""

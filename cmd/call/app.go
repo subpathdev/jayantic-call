@@ -18,6 +18,7 @@ import (
 	"github.com/subpathdev/jayantic-call/internal/devauth"
 	"github.com/subpathdev/jayantic-call/internal/jwtauth"
 	"github.com/subpathdev/jayantic-call/internal/mcpclient"
+	"github.com/subpathdev/jayantic-call/internal/notestools"
 	"github.com/subpathdev/jayantic-call/internal/obslog"
 	"github.com/subpathdev/jayantic-call/internal/ollama"
 	"github.com/subpathdev/jayantic-call/internal/prommetrics"
@@ -87,7 +88,7 @@ func newApp(getenv func(string) string, stderr io.Writer) (*app, error) {
 	if cfg.Warmup {
 		warmer = warmup.New(transcriber, chat, synth)
 	}
-	metrics := prommetrics.New(prommetrics.WithTools(shoptools.Names()...))
+	metrics := prommetrics.New(prommetrics.WithTools(append(shoptools.Names(), notestools.Names()...)...))
 	tools, toolChat, closers, err := newTools(cfg, clk, llm, log)
 	if err != nil {
 		return nil, err
@@ -133,19 +134,27 @@ func newTools(cfg config.Config, clk call.Clock, llm upstream.Upstream, log *slo
 	}
 	backends := map[call.Endpoint]call.ToolBackend{}
 	var closers []io.Closer
-	if cfg.Tools.ShoppingURL != "" {
-		var key upstream.Key
-		if cfg.Tools.ShoppingKeyFile != "" {
-			var err error
-			if key, err = upstream.LoadKey(cfg.Tools.ShoppingKeyFile); err != nil {
-				return nil, nil, nil, err
-			}
+	// The notes are reached as the person (ADR-0033). Shopping still takes the service's key for
+	// that route (ADR-0032) until its call route exists.
+	for _, e := range []struct {
+		name, url string
+		auth      func() (mcpclient.Auth, error)
+	}{
+		{shoptools.EndpointName, cfg.Tools.ShoppingURL, serviceKey(cfg.Tools.ShoppingKeyFile)},
+		{notestools.EndpointName, cfg.Tools.NotesURL, callerToken},
+	} {
+		if e.url == "" {
+			continue
 		}
-		b, err := mcpclient.New(mcpclient.Config{URL: cfg.Tools.ShoppingURL, Key: key}, clk)
+		auth, err := e.auth()
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		ep, err := call.ParseEndpoint(shoptools.EndpointName)
+		b, err := mcpclient.New(mcpclient.Config{URL: e.url, Auth: auth}, clk)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ep, err := call.ParseEndpoint(e.name)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -156,12 +165,33 @@ func newTools(cfg config.Config, clk call.Clock, llm upstream.Upstream, log *slo
 		log.Info("tools are off", "endpoints", len(backends), "allow_rules", len(rules))
 		return call.NoTools(), nil, closers, nil
 	}
-	tb, err := call.NewToolbox(call.ToolboxConfig{Catalogue: shoptools.Catalogue(), Backends: backends, Rules: rules})
+	tb, err := call.NewToolbox(call.ToolboxConfig{Catalogue: catalogue(), Backends: backends, Rules: rules})
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	log.Info("tools are on", "endpoints", len(backends), "allow_rules", len(rules))
 	return tb, ollama.NewToolChat(llm, cfg.ChatModel), closers, nil
+}
+
+func callerToken() (mcpclient.Auth, error) { return mcpclient.CallerToken(), nil }
+
+// serviceKey reads the key file when the endpoint is used; an empty name sends no key.
+func serviceKey(keyFile string) func() (mcpclient.Auth, error) {
+	return func() (mcpclient.Auth, error) {
+		var key upstream.Key
+		if keyFile != "" {
+			var err error
+			if key, err = upstream.LoadKey(keyFile); err != nil {
+				return nil, err
+			}
+		}
+		return mcpclient.ServiceKey(key), nil
+	}
+}
+
+// catalogue is every tool the service knows. An endpoint without a configured backend offers none.
+func catalogue() []call.ToolDef {
+	return append(shoptools.Catalogue(), notestools.Catalogue()...)
 }
 
 // newValidator builds the Pocket ID validator, and the development validator next to it only if a

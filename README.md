@@ -1,6 +1,6 @@
 # jayantic-call
 
-The call service of the Jayantic voice assistant: **one WebSocket per call** (JSON control messages plus binary 16 kHz PCM frames), a streaming pipeline with barge-in, and the existing backends on the GPU box `llm` (Whisper and Piper through speaches and voice-router, Ollama `gemma4`). Design: the vault note *Jayantic Real Call Mode*; login: ADR-0030; tool calls: ADR-0032. The wire protocol is in [docs/protocol.md](docs/protocol.md).
+The call service of the Jayantic voice assistant: **one WebSocket per call** (JSON control messages plus binary 16 kHz PCM frames), a streaming pipeline with barge-in, and the existing backends on the GPU box `llm` (Whisper and Piper through speaches and voice-router, Ollama `gemma4`). Design: the vault note *Jayantic Real Call Mode*; login: ADR-0030; tool calls: ADR-0032 and ADR-0033. The wire protocol is in [docs/protocol.md](docs/protocol.md).
 
 ```
 client mic ─▶ client VAD ─▶ WebSocket ─▶ utterance buffer ─▶ Whisper ─▶ text ─▶ history + prompt
@@ -10,7 +10,7 @@ client mic ─▶ client VAD ─▶ WebSocket ─▶ utterance buffer ─▶ Whi
  playback ◀─ paced binary frames (≤ 400 ms ahead) ◀──────── sentence queue ◀──────────┘
 ```
 
-Status: v1 plus tool calls (shopping first, with a spoken confirmation for changes; off until configured, see [Tools](#tools)). No recording.
+Status: v1 plus tool calls (shopping and notes, with a spoken confirmation for changes; off until configured, see [Tools](#tools)). No recording.
 
 ## Run
 
@@ -46,7 +46,9 @@ All settings are environment variables (container friendly); the process shuts d
 | `CALL_WARMUP` | on (`off` disables) | when a new call starts, touch Whisper, the model and Piper once in the background so the first question meets loaded models and open connections (it also wakes `llm`) |
 | `CALL_TOOLS_SHOPPING_URL` | empty = off | MCP endpoint of the shopping list, e.g. `https://mcp.home.subpath.de/shopping/mcp` ([Tools](#tools)) |
 | `CALL_TOOLS_SHOPPING_KEY_FILE` | none | file with the call service's gateway key for that endpoint (read at start, never logged) |
-| `CALL_TOOLS_ALLOW` / `CALL_TOOLS_ALLOW_FILE` | empty = nobody has tools | per-person allow-list: rules `subject=grant,grant` separated by `;` or new lines (the file: one per line, `#` comments); a grant is a tool name, an endpoint (`shopping`) or `*` |
+| `CALL_TOOLS_NOTES_URL` | empty = off | the notes' call route, e.g. `https://mcp.home.subpath.de/call/notes/mcp`. No key: the caller's own login token is sent (must be https) |
+| `CALL_TIMEZONE` | `Europe/Berlin` | time zone in which the model is told today's date (only for people with tools) |
+| `CALL_TOOLS_ALLOW` / `CALL_TOOLS_ALLOW_FILE` | empty = nobody has tools | per-person allow-list: rules `subject=grant,grant` separated by `;` or new lines (the file: one per line, `#` comments); a grant is a tool name, an endpoint (`shopping`, `notes`) or `*` |
 | `CALL_TOOL_TIMEOUT`, `CALL_CONFIRM_TIMEOUT`, `CALL_TOOL_ROUNDS` | `15s`, `30s`, `4` | one tool call, the wait for a yes or no, model rounds per turn |
 | `CALL_TOOL_PROMPT` | German tool prompt | added to the system prompt of a person who has tools |
 | `CALL_LOG_LEVEL`, `CALL_SHUTDOWN_GRACE` | `info`, `10s` | |
@@ -55,9 +57,16 @@ Logs are JSON lines with the call ID and the person's `sub`: call start and end,
 
 ## Tools
 
-The model can call tools during a call (ADR-0032). The call service acts as a **trusted service**: a phone token has the Voice API audience only and Pocket ID has no token exchange, so the service calls the tool server with **its own gateway key** for that endpoint and the caller's `sub` as `X-Authenticated-Subject` (the header the shopping service reads, ADR-0029: the partner sees her household's list and nothing of Jan's private items). The user's token is never forwarded.
+The model can call tools during a call. How the service logs in to a tool server depends on the endpoint:
 
-**v1 has the shopping list**, in the service's own catalogue (`internal/shoptools`; the catalogue, not the server, says what changes something):
+| Endpoint | Login | Gateway |
+| :--- | :--- | :--- |
+| notes | **the caller's own token** (ADR-0033): the Voice access token of the call, the newest one the phone has sent, only while it is valid | validates it on a call route of its own and checks the person there; no key exists |
+| shopping | **trusted service** (ADR-0032): the service's own gateway key and the caller's `sub` as `X-Authenticated-Subject` (the header the shopping service reads, ADR-0029) | checks the key; moves to the token when its call route exists |
+
+The token is held in memory for the call, never logged, sent only to the configured URL (redirects are refused, plain http only to this machine), and never to the model or speech backends. A call without a valid token has no notes tools until the phone renews it. The development validator's key is never forwarded.
+
+**The shopping list**, in the service's own catalogue (`internal/shoptools`; the catalogue, not the server, says what changes something):
 
 | Tool | Effect | Spoken confirmation |
 | :--- | :--- | :--- |
@@ -65,6 +74,15 @@ The model can call tools during a call (ADR-0032). The call service acts as a **
 | `add_items`, `check_items`, `update_items`, `remove_items` | write | yes: "Soll ich Milch auf die Einkaufsliste setzen?" |
 
 Left out on purpose: `clear_bought` (archives every bought item at once; too much for one spoken yes) and the category tools `save_category`, `rename_category`, `merge_categories`, `delete_category`, `remove_category_name` (rare, structural, hard to read back in a sentence; the web app is the place). The service offers the model only catalogue tools the person may use, whatever the server lists.
+
+**Notes and tasks** (`internal/notestools`, subpathdev/notes-mcp) are one person's: give the grant `notes` to nobody else (`*` includes it), and the gateway route checks the person's token too.
+
+| Tool | Effect | Spoken confirmation |
+| :--- | :--- | :--- |
+| `list_tasks`, `search_notes`, `read_note`, `list_unclosed_days` | read | no, runs at once |
+| `add_task`, `update_task` | write (one commit) | yes: "Soll ich die Aufgabe „…“ anlegen, fällig am …?" |
+
+Only single tasks can change, because only there can one sentence say everything that will be written. `add_task` reads the whole description back (up to 200 characters, one line) and refuses ids and dependencies. Left out: `write_note` and `edit_note` (a note's new text cannot be approved by ear), `create_note`, `set_adr_status`, `close_day` and `list_notes`. Note content goes to the model on `llm` and is spoken back; it is not logged and not stored (the history lives in memory for the call). A tool result is cut at 8 KiB, so a long note is read only in part.
 
 **Who may use what.** Default deny: a person without an allow rule has no tools and the call is chat only. Set the rule with the person's Pocket ID `sub` (the user ID, as in `CALL_ALLOW_SUBJECTS`; it is the `sub` claim of an access token, or the user's ID in Pocket ID's admin UI):
 
@@ -74,11 +92,11 @@ CALL_TOOLS_SHOPPING_KEY_FILE=/secrets/tools-shopping/key
 CALL_TOOLS_ALLOW='<jan-sub>=shopping;<partner-sub>=list_items,list_categories,add_items'
 ```
 
-A grant names a tool, an endpoint or `*`; a typo is an error at start. In the Helm chart: `tools.shopping.url`, `tools.shopping.key.existingSecret` and `tools.allow` (a list of such rules).
+A grant names a tool, an endpoint or `*`; a typo is an error at start. In the Helm chart: `tools.shopping.url` with its `key.existingSecret`, `tools.notes.url` and `tools.allow` (a list of such rules).
 
 **Confirmation.** A write tool never runs without the user's yes. The service speaks a read-back that it builds from the structured arguments (not the model), the state is `confirming`, and the next utterance is decided by a strict rule (`call.ParseAnswer`, German and English; anything unclear counts as no and is asked once more). Silence (30 s), a barge-in over the question, a cut-off `interrupt` and a lost connection cancel the action. The protocol is in [docs/protocol.md](docs/protocol.md), section 5.4. Logs carry the call ID, the person, the tool name, the outcome and how the confirmation ended, never arguments, read-backs or results.
 
-**MCP client.** `internal/mcpclient` uses the official Go SDK (`github.com/modelcontextprotocol/go-sdk`, Apache-2.0, v1 line, the same library the shopping server is built on). It keeps one MCP session per person; the key and that person's subject header are fixed on the session's HTTP client, so a request of one person cannot carry another's subject. The tool list is cached per endpoint (10 min); a session the server lost is replaced once. Results are text content only, cut at 4 KiB.
+**MCP client.** `internal/mcpclient` uses the official Go SDK (`github.com/modelcontextprotocol/go-sdk`, Apache-2.0, v1 line, the same library the shopping server is built on). With the caller's token it keeps one MCP session per call, which reads that call's newest token for every request; with a service key, one session per person with the key and subject header fixed on it. Either way a request of one person cannot carry another's identity. The tool list is cached per endpoint (10 min); a session the server lost is replaced once. Results are text content only, cut at 8 KiB.
 
 ## Test client
 
@@ -108,8 +126,10 @@ It prints a live timeline and per turn the time from the user's last voiced fram
 | `internal/wsapi` | **Transport.** The wire types (`messages.go`), the binary frame codec, the paced `output` (implements `call.Output` for one connection) and the HTTP/WebSocket `Handler`. Depends only on `call.Service`. |
 | `internal/speaches` | Adapter: `Transcriber` (`/v1/audio/transcriptions`) and `Synthesizer` (`/v1/audio/speech` through voice-router, raw PCM). |
 | `internal/ollama` | Adapter: `Chat` and `ToolChat` over `/v1/chat/completions` server-sent events, `reasoning_effort: none`; the `tools` parameter and tool messages in the OpenAI shape. |
-| `internal/mcpclient` | Adapter: `ToolBackend` over Streamable HTTP MCP (official Go SDK): the gateway key and the person's subject header per session, cached tool list, size-limited text results. |
+| `internal/mcpclient` | Adapter: `ToolBackend` over Streamable HTTP MCP (official Go SDK): the caller's token or a service key with the subject header, cached tool list, size-limited text results. |
 | `internal/shoptools` | The shopping catalogue (`ToolDef`s): which tools exist for a call, which change something, and the read-back in German and English. Knows the argument shapes, nothing about MCP. |
+| `internal/notestools` | The notes catalogue: reads, and the two task changes with their read-backs. |
+| `internal/readback` | Strict argument decoding and the German and English wording shared by the catalogues. |
 | `internal/jwtauth` | Adapter: `TokenValidator` for Pocket ID JWTs (JWKS cached, rotation followed, throttled refresh). |
 | `internal/devauth` | Adapter: development `TokenValidator` (one API key), off by default. |
 | `internal/access` | Adapter: `Access` allow-list. |

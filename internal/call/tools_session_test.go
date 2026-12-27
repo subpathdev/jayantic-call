@@ -145,7 +145,7 @@ func TestReadToolRunsAtOnceAndTheResultIsSpoken(t *testing.T) {
 	if last.Role != call.RoleTool || last.CallID != "c1" || !strings.Contains(last.Text, "Äpfel") {
 		t.Errorf("the result was not fed back: %+v", last)
 	}
-	if asked[0][0].Text != "sys tools" {
+	if p := asked[0][0].Text; !strings.HasPrefix(p, "sys Heute ist ") || !strings.HasSuffix(p, ". tools") {
 		t.Errorf("system prompt = %q", asked[0][0].Text)
 	}
 	if offered := tr.model.Offered()[0]; len(offered) != 2 {

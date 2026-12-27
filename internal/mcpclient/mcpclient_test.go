@@ -94,7 +94,7 @@ func newBackend(t *testing.T, url string, mod func(*Config)) Backend {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{URL: url, Key: key}
+	cfg := Config{URL: url, Auth: ServiceKey(key)}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -111,13 +111,9 @@ type realClock struct{}
 func (realClock) Now() time.Time                         { return time.Now() }
 func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
-func sub(t *testing.T, s string) call.Subject {
+func sub(t *testing.T, s string) call.Caller {
 	t.Helper()
-	v, err := call.ParseSubject(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
+	return calltest.Caller(s)
 }
 
 func args(t *testing.T, s string) call.ToolArgs {
@@ -210,7 +206,7 @@ func TestArgumentsThatDoNotFitAreAFailedResult(t *testing.T) {
 func TestWrongKeyIsUnavailableAndNeverEchoesTheKey(t *testing.T) {
 	f := newFakeServer(t)
 	wrong, _ := upstream.ParseKey("another-key-value")
-	b, err := New(Config{URL: f.URL, Key: wrong}, realClock{})
+	b, err := New(Config{URL: f.URL, Auth: ServiceKey(wrong)}, realClock{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +268,7 @@ func TestContextTimeoutIsNotMistakenForAnOutage(t *testing.T) {
 
 func TestNewRejectsBadURLs(t *testing.T) {
 	for _, u := range []string{"", "ftp://x", "mcp.example", "http://"} {
-		if _, err := New(Config{URL: u}, calltest.NewClock()); err == nil {
+		if _, err := New(Config{URL: u, Auth: ServiceKey(upstream.Key{})}, calltest.NewClock()); err == nil {
 			t.Errorf("%q accepted", u)
 		}
 	}

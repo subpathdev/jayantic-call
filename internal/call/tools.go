@@ -16,7 +16,7 @@ const (
 	// MaxToolArgsBytes is the largest argument object the service passes on.
 	MaxToolArgsBytes = 8 << 10
 	// MaxToolResultBytes is the largest tool result fed back to the model; the rest is cut.
-	MaxToolResultBytes = 4 << 10
+	MaxToolResultBytes = 8 << 10
 )
 
 // ToolName is the name of a tool: 1 to 64 characters of [a-z0-9_]. Create it with ParseToolName.
@@ -163,13 +163,13 @@ type ToolDef interface {
 }
 
 // ToolBackend is one tool server (the adapter speaks MCP). Calls are made as a person: the adapter
-// sends the subject to the server (ADR-0032).
+// sends either the person's own token (ADR-0033) or the service's key and the subject (ADR-0032).
 type ToolBackend interface {
 	// List returns the tools the server offers. It may cache.
-	List(ctx context.Context, subject Subject) ([]ToolSpec, error)
+	List(ctx context.Context, caller Caller) ([]ToolSpec, error)
 	// Call runs one tool. A tool that reports an error returns a failed ToolResult; an error return
 	// means the server could not be asked (wrap ErrToolUnavailable) or the call timed out.
-	Call(ctx context.Context, subject Subject, name ToolName, args ToolArgs) (ToolResult, error)
+	Call(ctx context.Context, caller Caller, name ToolName, args ToolArgs) (ToolResult, error)
 }
 
 // Errors of tool use; match them with errors.Is.
@@ -208,12 +208,12 @@ type ToolPlan struct {
 type ToolRunner interface {
 	// Tools lists what the person may use now. It may return the tools of the endpoints that
 	// answered together with an error for those that did not.
-	Tools(ctx context.Context, subject Subject) ([]ToolSpec, error)
+	Tools(ctx context.Context, caller Caller) ([]ToolSpec, error)
 	// Plan checks that the person may use the tool and that the arguments can be read back; it
 	// wraps ErrToolDenied or ErrToolArgs otherwise.
 	Plan(ctx context.Context, subject Subject, lang Language, call ToolCall) (ToolPlan, error)
 	// Run runs the call. A write tool needs a granted Approval (ErrNotConfirmed otherwise).
-	Run(ctx context.Context, subject Subject, call ToolCall, appr Approval) (ToolResult, error)
+	Run(ctx context.Context, caller Caller, call ToolCall, appr Approval) (ToolResult, error)
 }
 
 // NoTools is the ToolRunner of a service without tools: nothing to offer, nothing to run.
@@ -221,11 +221,11 @@ func NoTools() ToolRunner { return noTools{} }
 
 type noTools struct{}
 
-func (noTools) Tools(context.Context, Subject) ([]ToolSpec, error) { return nil, nil }
+func (noTools) Tools(context.Context, Caller) ([]ToolSpec, error) { return nil, nil }
 func (noTools) Plan(context.Context, Subject, Language, ToolCall) (ToolPlan, error) {
 	return ToolPlan{}, ErrToolDenied
 }
-func (noTools) Run(context.Context, Subject, ToolCall, Approval) (ToolResult, error) {
+func (noTools) Run(context.Context, Caller, ToolCall, Approval) (ToolResult, error) {
 	return ToolResult{}, ErrToolDenied
 }
 
@@ -312,7 +312,11 @@ func (tb *toolbox) def(subject Subject, name ToolName) (ToolDef, ToolBackend, er
 	return d, b, nil
 }
 
-func (tb *toolbox) Tools(ctx context.Context, subject Subject) ([]ToolSpec, error) {
+func (tb *toolbox) Tools(ctx context.Context, caller Caller) ([]ToolSpec, error) {
+	if caller == nil {
+		return nil, nil
+	}
+	subject := caller.Subject()
 	byEndpoint := map[Endpoint][]ToolDef{}
 	for _, n := range tb.order {
 		d := tb.byName[n]
@@ -329,7 +333,7 @@ func (tb *toolbox) Tools(ctx context.Context, subject Subject) ([]ToolSpec, erro
 			continue
 		}
 		delete(byEndpoint, d.Endpoint())
-		listed, err := tb.backends[d.Endpoint()].List(ctx, subject)
+		listed, err := tb.backends[d.Endpoint()].List(ctx, caller)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("endpoint %s: %w", d.Endpoint(), err))
 			continue
@@ -373,8 +377,11 @@ func (tb *toolbox) Plan(_ context.Context, subject Subject, lang Language, call 
 	return ToolPlan{Write: true, Readback: rb}, nil
 }
 
-func (tb *toolbox) Run(ctx context.Context, subject Subject, call ToolCall, appr Approval) (ToolResult, error) {
-	d, b, err := tb.def(subject, call.Name)
+func (tb *toolbox) Run(ctx context.Context, caller Caller, call ToolCall, appr Approval) (ToolResult, error) {
+	if caller == nil {
+		return ToolResult{}, ErrToolDenied
+	}
+	d, b, err := tb.def(caller.Subject(), call.Name)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -384,5 +391,5 @@ func (tb *toolbox) Run(ctx context.Context, subject Subject, call ToolCall, appr
 	if call.Args.IsZero() {
 		return ToolResult{}, fmt.Errorf("%w: no arguments", ErrToolArgs)
 	}
-	return b.Call(ctx, subject, call.Name, call.Args)
+	return b.Call(ctx, caller, call.Name, call.Args)
 }

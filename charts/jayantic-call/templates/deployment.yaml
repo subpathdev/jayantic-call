@@ -65,6 +65,10 @@ spec:
             - name: CALL_TOOLS_SHOPPING_KEY_FILE
               value: /secrets/tools-shopping/{{ .Values.tools.shopping.key.key }}
             {{- end }}
+            {{- with .Values.tools.notes.url }}
+            - name: CALL_TOOLS_NOTES_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.tools.allow }}
             - name: CALL_TOOLS_ALLOW
               value: {{ join ";" . | quote }}
