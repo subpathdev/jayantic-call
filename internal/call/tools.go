@@ -16,7 +16,7 @@ const (
 	// MaxToolArgsBytes is the largest argument object the service passes on.
 	MaxToolArgsBytes = 8 << 10
 	// MaxToolResultBytes is the largest tool result fed back to the model; the rest is cut.
-	MaxToolResultBytes = 4 << 10
+	MaxToolResultBytes = 8 << 10
 )
 
 // ToolName is the name of a tool: 1 to 64 characters of [a-z0-9_]. Create it with ParseToolName.

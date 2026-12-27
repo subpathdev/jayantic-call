@@ -141,8 +141,12 @@ func (s *session) system(withTools bool) []Message {
 		return nil
 	}
 	p := s.cfg.SystemPrompt
-	if withTools && s.cfg.ToolPrompt != "" {
-		p += " " + s.cfg.ToolPrompt
+	if withTools {
+		// Tools take dates (a due date, a day to buy): the model cannot know today's.
+		p += " " + today(s.d.Clock.Now().In(s.cfg.Location))
+		if s.cfg.ToolPrompt != "" {
+			p += " " + s.cfg.ToolPrompt
+		}
 	}
 	return []Message{{Role: RoleSystem, Text: p}}
 }

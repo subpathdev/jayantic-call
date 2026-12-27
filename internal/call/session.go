@@ -39,6 +39,8 @@ type SessionConfig struct {
 	// the model may call tools within one turn (0 means 4).
 	ToolTimeout, ConfirmTimeout time.Duration
 	MaxToolRounds               int
+	// Location is the time zone of the date a person with tools is told (nil means UTC).
+	Location *time.Location
 }
 
 // SessionDeps are the ports a Session needs.
@@ -122,6 +124,9 @@ func NewSession(cfg SessionConfig, d SessionDeps) (Session, error) {
 	}
 	if cfg.MaxToolRounds <= 0 {
 		cfg.MaxToolRounds = 4
+	}
+	if cfg.Location == nil {
+		cfg.Location = time.UTC
 	}
 	if d.Tools == nil {
 		d.Tools = NoTools()

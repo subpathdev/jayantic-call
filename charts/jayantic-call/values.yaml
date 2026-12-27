@@ -42,8 +42,17 @@ tools:
     key:
       existingSecret: ""
       key: key
+  notes:
+    # The notes MCP endpoint of the call service's own gateway route, e.g.
+    # https://mcp.home.subpath.de/notes-call/mcp. Empty: off. The notes are one person's: give the
+    # grant to nobody else.
+    url: ""
+    # Its own key, never the key of another endpoint.
+    key:
+      existingSecret: ""
+      key: key
   # The per-person allow-list, one rule per entry: "<Pocket ID subject>=<grant>,<grant>". A grant is
-  # a tool name (add_items), an endpoint (shopping) or "*". A person without a rule has no tools.
+  # a tool name (add_items), an endpoint (shopping, notes) or "*". A person without a rule has no tools.
   allow: []
   # Go durations; empty keeps the defaults (15s, 30s).
   toolTimeout: ""

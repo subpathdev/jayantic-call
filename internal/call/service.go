@@ -39,6 +39,8 @@ type Settings struct {
 	ToolPrompt                  string
 	ToolTimeout, ConfirmTimeout time.Duration
 	MaxToolRounds               int
+	// Location is the time zone in which the model is told today's date (default UTC).
+	Location *time.Location
 }
 
 func (s Settings) withDefaults() Settings {
@@ -245,7 +247,7 @@ func (s *service) Open(ctx context.Context, req OpenRequest) (Call, error) {
 		Call: id, Subject: subject, Lang: req.Lang, Voice: req.Voice,
 		SystemPrompt: s.set.SystemPrompt, MaxHistory: s.set.MaxHistory, Chunker: s.set.Chunker,
 		Lookahead: s.set.Lookahead, InputRate: s.set.InputRate, MaxUtterance: s.set.MaxUtterance,
-		ToolPrompt: s.set.ToolPrompt, ToolTimeout: s.set.ToolTimeout, ConfirmTimeout: s.set.ConfirmTimeout, MaxToolRounds: s.set.MaxToolRounds,
+		ToolPrompt: s.set.ToolPrompt, Location: s.set.Location, ToolTimeout: s.set.ToolTimeout, ConfirmTimeout: s.set.ConfirmTimeout, MaxToolRounds: s.set.MaxToolRounds,
 	}, SessionDeps{
 		Transcriber: s.d.Transcriber, Chat: s.d.Chat, Synthesizer: s.d.Synthesizer, Output: c.out,
 		Clock: s.d.Clock, Observer: callObserver{c: c}, Metrics: s.d.Metrics,

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	_ "time/tzdata" // the image is FROM scratch and has no zone files
 )
 
 // version is set at build time (-ldflags "-X main.version=...").

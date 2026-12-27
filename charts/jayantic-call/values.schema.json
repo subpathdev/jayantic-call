@@ -19,6 +19,7 @@
       "type": "object",
       "properties": {
         "shopping": {"type": "object", "properties": {"url": {"type": "string", "pattern": "^(https?://.+)?$"}}},
+        "notes": {"type": "object", "properties": {"url": {"type": "string", "pattern": "^(https?://.+)?$"}}},
         "allow": {"type": "array", "items": {"type": "string", "pattern": "^[^=\\s;]+=[^=;]+$"}}
       }
     },

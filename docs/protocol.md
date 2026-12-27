@@ -239,9 +239,9 @@ If the client cannot know the turn (the question is still being transcribed), it
 
 When the person may use tools (an allow-list in the service, ADR-0032; without a rule there are none), the model may call them during a turn. For the client this changes nothing about the audio messages: a turn is still `transcript.final`, `reply.text`, audio, `turn.done`. The extra messages are `tool` events and the state `confirming`.
 
-**Read tools** (for example `list_items`) run at once: `tool started`, `tool done`, then the answer is spoken as usual. The turn is a little longer (about 0.2 to 0.3 s more before the first word, measured).
+**Read tools** (for example `list_items`, `list_tasks`) run at once: `tool started`, `tool done`, then the answer is spoken as usual. The turn is a little longer (about 0.2 to 0.3 s more before the first word, measured).
 
-**Write tools** (`add_items`, `check_items`, `update_items`, `remove_items`) never run without a yes:
+**Write tools** (`add_items`, `check_items`, `update_items`, `remove_items`, `add_task`, `update_task`) never run without a yes:
 
 ```mermaid
 sequenceDiagram

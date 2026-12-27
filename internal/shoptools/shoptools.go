@@ -10,15 +10,12 @@
 package shoptools
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
-	"unicode"
 
 	"github.com/subpathdev/jayantic-call/internal/call"
+	"github.com/subpathdev/jayantic-call/internal/readback"
 )
 
 // EndpointName is the name of the shopping endpoint in the allow-list and in the configuration.
@@ -81,17 +78,6 @@ func (read) Readback(call.Language, call.ToolArgs) (string, error) {
 	return "", errors.New("a read tool has no read-back")
 }
 
-// decode reads the arguments strictly: a field the service cannot read back is an error, so what is
-// spoken is what runs.
-func decode(args call.ToolArgs, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(args.JSON()))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("arguments: %w", err)
-	}
-	return nil
-}
-
 // --- add_items ---
 
 type addItems struct{ base }
@@ -110,7 +96,7 @@ type addArgs struct {
 
 func (addItems) Readback(lang call.Language, args call.ToolArgs) (string, error) {
 	var a addArgs
-	if err := decode(args, &a); err != nil {
+	if err := readback.Decode(args, &a); err != nil {
 		return "", err
 	}
 	if len(a.Items) == 0 || len(a.Items) > maxReadback {
@@ -119,13 +105,13 @@ func (addItems) Readback(lang call.Language, args call.ToolArgs) (string, error)
 	de := lang.String() == "de"
 	var items []string
 	for _, it := range a.Items {
-		name := clean(it.Name)
+		name := readback.Clean(it.Name)
 		if name == "" {
 			return "", errors.New("an item has no name")
 		}
 		var extras []string
-		if c := clean(it.Category); c != "" {
-			extras = append(extras, pick(de, "Kategorie ", "category ")+c)
+		if c := readback.Clean(it.Category); c != "" {
+			extras = append(extras, readback.Pick(de, "Kategorie ", "category ")+c)
 		}
 		if d, err := day(de, it.BuyOn); err != nil {
 			return "", err
@@ -133,11 +119,11 @@ func (addItems) Readback(lang call.Language, args call.ToolArgs) (string, error)
 			extras = append(extras, d)
 		}
 		if it.Private {
-			extras = append(extras, pick(de, "privat", "private"))
+			extras = append(extras, readback.Pick(de, "privat", "private"))
 		}
-		items = append(items, withQuantity(clean(it.Quantity), name, extras))
+		items = append(items, withQuantity(readback.Clean(it.Quantity), name, extras))
 	}
-	list := join(de, items)
+	list := readback.Join(de, items)
 	if de {
 		return "Soll ich " + list + " auf die Einkaufsliste setzen?", nil
 	}
@@ -152,7 +138,7 @@ type namesArgs struct {
 
 func readNames(args call.ToolArgs) ([]string, error) {
 	var a namesArgs
-	if err := decode(args, &a); err != nil {
+	if err := readback.Decode(args, &a); err != nil {
 		return nil, err
 	}
 	return cleanNames(a.Names)
@@ -164,7 +150,7 @@ func cleanNames(in []string) ([]string, error) {
 	}
 	var out []string
 	for _, n := range in {
-		n = clean(n)
+		n = readback.Clean(n)
 		if n == "" {
 			return nil, errors.New("a name is empty")
 		}
@@ -183,9 +169,9 @@ func (checkItems) Readback(lang call.Language, args call.ToolArgs) (string, erro
 	}
 	de := lang.String() == "de"
 	if de {
-		return "Soll ich " + join(de, names) + " als gekauft abhaken?", nil
+		return "Soll ich " + readback.Join(de, names) + " als gekauft abhaken?", nil
 	}
-	return "Shall I tick off " + join(de, names) + " as bought?", nil
+	return "Shall I tick off " + readback.Join(de, names) + " as bought?", nil
 }
 
 type removeItems struct{ base }
@@ -198,9 +184,9 @@ func (removeItems) Readback(lang call.Language, args call.ToolArgs) (string, err
 	}
 	de := lang.String() == "de"
 	if de {
-		return "Soll ich " + join(de, names) + " von der Einkaufsliste löschen?", nil
+		return "Soll ich " + readback.Join(de, names) + " von der Einkaufsliste löschen?", nil
 	}
-	return "Shall I delete " + join(de, names) + " from the shopping list?", nil
+	return "Shall I delete " + readback.Join(de, names) + " from the shopping list?", nil
 }
 
 // --- update_items ---
@@ -220,7 +206,7 @@ type updateArgs struct {
 
 func (updateItems) Readback(lang call.Language, args call.ToolArgs) (string, error) {
 	var a updateArgs
-	if err := decode(args, &a); err != nil {
+	if err := readback.Decode(args, &a); err != nil {
 		return "", err
 	}
 	names, err := cleanNames(a.Names)
@@ -229,16 +215,16 @@ func (updateItems) Readback(lang call.Language, args call.ToolArgs) (string, err
 	}
 	de := lang.String() == "de"
 	var changes []string
-	add := func(deText, enText string) { changes = append(changes, pick(de, deText, enText)) }
+	add := func(deText, enText string) { changes = append(changes, readback.Pick(de, deText, enText)) }
 	if a.Quantity != nil {
-		if q := clean(*a.Quantity); q != "" {
+		if q := readback.Clean(*a.Quantity); q != "" {
 			add("die Menge auf "+q+" setzen", "set the quantity to "+q)
 		} else {
 			add("die Menge entfernen", "remove the quantity")
 		}
 	}
 	if a.Category != nil {
-		if c := clean(*a.Category); c != "" {
+		if c := readback.Clean(*a.Category); c != "" {
 			add("die Kategorie auf "+c+" setzen", "set the category to "+c)
 		} else {
 			add("die Kategorie entfernen", "remove the category")
@@ -262,44 +248,22 @@ func (updateItems) Readback(lang call.Language, args call.ToolArgs) (string, err
 			add("für alle sichtbar machen", "show to everyone")
 		}
 	}
-	list := join(de, names)
+	list := readback.Join(de, names)
 	switch {
 	case a.Bought != nil && len(changes) == 0:
 		if *a.Bought {
-			return pick(de, "Soll ich "+list+" als gekauft abhaken?", "Shall I tick off "+list+" as bought?"), nil
+			return readback.Pick(de, "Soll ich "+list+" als gekauft abhaken?", "Shall I tick off "+list+" as bought?"), nil
 		}
-		return pick(de, "Soll ich "+list+" wieder auf die Einkaufsliste setzen?", "Shall I put "+list+" back on the shopping list?"), nil
+		return readback.Pick(de, "Soll ich "+list+" wieder auf die Einkaufsliste setzen?", "Shall I put "+list+" back on the shopping list?"), nil
 	case len(changes) == 0:
 		return "", errors.New("nothing to change")
 	case a.Bought != nil:
 		return "", errors.New("change the status and the details in separate calls")
 	}
-	return pick(de, "Soll ich bei "+list+" "+join(de, changes)+"?", "Shall I "+join(false, changes)+" for "+list+"?"), nil
+	return readback.Pick(de, "Soll ich bei "+list+" "+readback.Join(de, changes)+"?", "Shall I "+readback.Join(false, changes)+" for "+list+"?"), nil
 }
 
 // --- helpers ---
-
-func pick(de bool, german, english string) string {
-	if de {
-		return german
-	}
-	return english
-}
-
-// clean makes text from the model safe to speak: no control characters, one line, at most 80 runes.
-func clean(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 80 {
-		s = string(r[:80])
-	}
-	return s
-}
 
 // withQuantity puts the quantity before the name ("2 Packungen Butter") and the extras after it.
 func withQuantity(qty, name string, extras []string) string {
@@ -312,29 +276,11 @@ func withQuantity(qty, name string, extras []string) string {
 	return name
 }
 
-func join(de bool, parts []string) string {
-	and := pick(de, " und ", " and ")
-	switch len(parts) {
-	case 0:
-		return ""
-	case 1:
-		return parts[0]
-	}
-	return strings.Join(parts[:len(parts)-1], ", ") + and + parts[len(parts)-1]
-}
-
-// day reads a YYYY-MM-DD date and says it the way it is spoken ("für den 28.12."); "" stays "".
+// day says a buy-on date the way it is spoken ("für den 28.12.2026"); "" stays "".
 func day(de bool, s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", nil
+	d, err := readback.Date(de, s)
+	if err != nil || d == "" {
+		return "", err
 	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return "", fmt.Errorf("date %q is not YYYY-MM-DD", clean(s))
-	}
-	if de {
-		return "für den " + t.Format("2.1.2006"), nil
-	}
-	return "for " + t.Format("2 January 2006"), nil
+	return readback.Pick(de, "für den ", "for ") + d, nil
 }
